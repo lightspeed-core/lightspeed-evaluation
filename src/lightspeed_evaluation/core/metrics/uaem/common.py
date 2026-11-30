@@ -1,15 +1,10 @@
-"""Shared pieces for both UAEM metric frameworks.
+"""Shared helpers for the ``uaem_client`` metrics framework.
 
-Trace mapping, the [0, 1] score contract and the raw-score sink are the same
-under either library architecture, so they live here rather than being
-charged to one of them.
+Trace mapping, structured judge calls, and rendering the pass rule a metric
+declares so it can travel on the result.
 """
 
-import json
-import re
-import threading
-from pathlib import Path
-from typing import Any, NamedTuple, Optional, TypeVar
+from typing import Any, Optional, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -20,24 +15,16 @@ M = TypeVar("M", bound=BaseModel)
 
 FRAMEWORK = "uaem_client"
 
-FRAMEWORK = "uaem_client"
-
-FRAMEWORK = "uaem_client"
-
 UAEM_METRICS = (
     "req_coverage_prop_model",
     "scope_containment_prop_model",
     "granularity_fit_score_model",
 )
 
-DEFAULT_RAW_SCORE_PATH = "results/uaem_raw_scores.jsonl"
-
-_FENCE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$", re.IGNORECASE)
 _RETRY_SUFFIX = (
     "\n\nYour previous reply was not valid JSON for the requested schema. "
     "Reply with ONLY the JSON object, no prose and no markdown fences."
 )
-_SINK_LOCK = threading.Lock()
 
 
 def build_traces(conv_data: Any, scope: EvaluationScope) -> list[dict[str, str]]:
@@ -65,28 +52,29 @@ def build_traces(conv_data: Any, scope: EvaluationScope) -> list[dict[str, str]]
     return [{"input": turn_data.query, "output": turn_data.response}]
 
 
-def parse_json(output_model: type[M], raw: str) -> M:
-    """Parse a judge reply into ``output_model``, tolerating markdown fences."""
-    return output_model.model_validate_json(_FENCE.sub("", raw).strip())
-
-
-def call_json(
+def call_judge(
     llm: BaseCustomLLM,
     *,
     system_prompt: str,
     user_prompt: str,
     output_model: type[M],
+    parse: Any,
 ) -> M:
-    """Call the judge and parse a structured reply, retrying once.
+    """Call the judge and parse its reply with the metric's own parser.
 
-    BaseCustomLLM enforces no output schema, so a judge may wrap the JSON in
-    prose. One corrective retry absorbs that.
+    The prompt-only library hands over ``spec.parse`` along with the
+    prompt, so the parse is the library's and only the call is ours — the
+    same division of labour as ``CustomMetrics``. ``output_model`` still
+    goes to litellm as ``response_format`` so the provider constrains its
+    output where it supports structured outputs; some providers ignore or
+    only loosely honor that, so a parse failure gets one corrective retry.
 
     Args:
         llm: Configured judge client.
         system_prompt: System message for the judge.
         user_prompt: Rendered judge prompt.
         output_model: Pydantic model the reply must satisfy.
+        parse: The spec's parser, which already tolerates markdown fences.
 
     Returns:
         The parsed judge reply.
@@ -94,86 +82,42 @@ def call_json(
     Raises:
         ValidationError: If the retry also fails to parse.
     """
-    raw = llm.call(user_prompt, return_single=True, system_prompt=system_prompt)
+    raw = llm.call(
+        user_prompt,
+        return_single=True,
+        system_prompt=system_prompt,
+        response_format=output_model,
+    )
     try:
-        return parse_json(output_model, str(raw))
+        return parse(str(raw))
     except ValidationError:
         raw = llm.call(
             user_prompt + _RETRY_SUFFIX,
             return_single=True,
             system_prompt=system_prompt,
+            response_format=output_model,
         )
-        return parse_json(output_model, str(raw))
+        return parse(str(raw))
 
 
-def to_lse_score(
-    raw_score: float,
-    *,
-    score_min: Optional[float],
-    score_max: Optional[float],
-) -> float:
-    """Map a metric's native score onto the framework's [0, 1] score contract.
+def format_pass_condition(condition: Any) -> Optional[str]:
+    """Render the pass rule a metric declares, on its native scale.
 
-    A [0, 1] metric passes through. A symmetric signed scale where 0 is the
-    ideal (granularity fit, [-1, 1]) maps to ``1 - |x|`` — the same transform
-    the UAEM taxonomy applies at rollup, which is why the rollup reads raw
-    scores from the sink rather than reported scores, or the transform lands
-    twice.
+    ``metrics.schema.TracePassCondition`` has no string form, and the
+    framework's own ``threshold`` describes the reported [0, 1] score
+    instead. Carrying the native rule as text keeps a reader able to see
+    what the native score was judged against.
 
     Args:
-        raw_score: Score on the metric's native scale.
-        score_min: Minimum of the native scale, when declared.
-        score_max: Maximum of the native scale, when declared.
+        condition: The metric's ``default_trace_pass_condition``, or None.
 
     Returns:
-        The score clamped into [0, 1].
+        E.g. ``"gte(0.9)"`` or ``"between(0.0, 0.0)"``; None when the
+        metric declares no condition.
     """
-    del score_max
-    value = (
-        1.0 - abs(raw_score) if score_min is not None and score_min < 0 else raw_score
-    )
-    return max(0.0, min(1.0, value))
-
-
-class ScoredMetric(NamedTuple):
-    """One metric result, on both the native and the reported scale."""
-
-    metric_name: str
-    raw_score: float
-    lse_score: float
-
-
-class RawScoreSink:  # pylint: disable=too-few-public-methods
-    """Append untransformed scores to JSONL for the post-run UAEM rollup."""
-
-    def __init__(self, path: str | Path, framework: str = FRAMEWORK) -> None:
-        """Initialize the sink, creating the parent directory if needed."""
-        self.path = Path(path)
-        self.framework = framework
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-
-    def record(
-        self, scored: ScoredMetric, conv_data: Any, scope: EvaluationScope
-    ) -> None:
-        """Record one metric result on its native scale.
-
-        Args:
-            scored: Metric name with its native and reported scores.
-            conv_data: Conversation data, for the group id.
-            scope: Turn or conversation context.
-        """
-        row = {
-            "framework": self.framework,
-            "metric": scored.metric_name,
-            "conversation_group_id": conv_data.conversation_group_id,
-            "turn_id": (
-                None
-                if scope.is_conversation or scope.turn_data is None
-                else scope.turn_data.turn_id
-            ),
-            "level": "conversation" if scope.is_conversation else "turn",
-            "raw_score": scored.raw_score,
-            "lse_score": scored.lse_score,
-        }
-        with _SINK_LOCK, self.path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(row) + "\n")
+    if condition is None:
+        return None
+    operator = condition.operator.value
+    if operator == "between":
+        return f"{operator}({condition.lower}, {condition.upper})"
+    return f"{operator}({condition.value})"

@@ -4,12 +4,15 @@
 # uv sync --extra uaem-poc
 # uv run lightspeed-eval --system-config config/uaem_poc_system.yaml \
 #     --eval-data config/uaem_poc_eval_data.yaml
-# uv run python -m lightspeed_evaluation.core.output.uaem_rollup
+#
+# The UAEM metric/indicator/criterion/domain tree lands in the run's
+# summary.json under "rollup", built from the native scores the results
+# carry. There is no second command and no intermediate file.
 
 core:
   max_threads: 4
   fail_on_invalid_data: true
-  cache_enabled: true
+  cache_enabled: false
   cache_base_dir: .caches
 
 # Both approaches must see the same judge for the §5.9 parity check.
@@ -64,9 +67,12 @@ metrics_metadata:
       description: "Proportion of output sentences that stay on topic"
       default: false
     # Native condition is BETWEEN(0, 0) on a [-1, 1] score. The framework can
-    # only express `score >= threshold`, and the handler reports 1 - |x|, so
-    # the equivalent threshold is 1.0. Documented because it is exactly the
-    # kind of silent semantic change the spike is meant to surface.
+    # only express `score >= threshold`, and the library reports 1 - |x| as
+    # the normalized score, so the equivalent threshold is 1.0. Documented
+    # because it is exactly the kind of silent semantic change the spike is
+    # meant to surface. The results also carry `raw_score`, `score_min`,
+    # `score_max` and `pass_condition`, so the native rule is still legible
+    # in the output rather than only here.
     "uaem_client:granularity_fit_score_model":
       threshold: 1.00
       description: "Granularity fit, reported as 1 - |score|"

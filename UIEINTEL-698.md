@@ -8,30 +8,39 @@ with textually identical prompts and formulas, from a library of the other
 architecture. The diff of each branch against `b9004d8` is that approach's
 full integration cost, which is the measurement the spike exists to make.
 
-**Not proposed for upstream.** See "Upstreamable parts" below for the two
-commits that are.
+Both branches carry the **same generic groundwork** — the `ScoredMetric`
+handler return, the native-scale fields on `MetricResult`, `EvaluationResult.agent`,
+the panel's native aggregation. That is deliberate: if the two branches
+differed in their framework-side plumbing, the remaining diff would measure
+that difference rather than the architectures. What is left after the shared
+base is the integration itself.
+
+**Not proposed for upstream.** See "Upstreamable parts" below.
 
 ## What this branch adds
 
-The metric library ships prompts, output schemas, pure scoring functions and
-the taxonomy. It holds no client, no credentials and no I/O. This branch owns
-the LLM call, the parsing and the orchestration — the same division of labour
-as `CustomMetrics`.
+The metric library ships prompts, output schemas, pure scoring functions, the
+result contract and the taxonomy. It holds no client, no credentials and no
+I/O. This branch owns the LLM call and the orchestration — the same division
+of labour as `CustomMetrics`.
 
 | Path | Purpose |
 |---|---|
-| `core/metrics/uaem/common.py` | Trace mapping, the `[0, 1]` score contract, the raw-score sink |
+| `core/metrics/uaem/common.py` | Trace mapping, the structured judge call, the native pass rule as text |
 | `core/metrics/uaem/metrics.py` | The `uaem_client` handler |
-| `core/output/uaem_rollup.py` | Post-run metric → indicator → criterion → domain rollup |
+| `core/metrics/uaem/rollup.py` | Metric → indicator → criterion → domain, from this run's results |
 | `config/uaem_poc_*.yaml` | Spike config and dataset |
 
 Plus registration: `pipeline/evaluation/evaluator.py` (handler table and
-panel-judge factory) and `core/system/validator.py` (`METRIC_REQUIREMENTS`).
+panel-judge factory), `core/system/validator.py` (`METRIC_REQUIREMENTS`) and
+`core/output/generator.py` (the `rollup` section of `summary.json`).
 
-`UAEMClientMetrics.evaluate()` renders `spec.render(**trace)`, calls the
-judge through `BaseCustomLLM`, parses with `spec.parse`, scores each trace
-with `spec.score_trace` and aggregates with `spec.aggregate`. Every one of
-those is a pure function supplied by the library.
+`UAEMClientMetrics.evaluate()` renders `spec.render(**trace)`, calls the judge
+through `BaseCustomLLM`, parses with `spec.parse`, scores each trace with
+`spec.score_trace`, and hands the per-trace scores back to `spec.score()`,
+which aggregates them and restates the result on both scales with the
+metric's own pass rule attached. Every one of those but the call is a pure
+function the library supplies.
 
 **The handler is stateless with respect to the judge.** A judge panel needs
 no special handling beyond building one handler per judge, and nothing in the
@@ -47,51 +56,82 @@ uv run lightspeed-eval \
     --system-config config/uaem_poc_system.yaml \
     --eval-data config/uaem_poc_eval_data.yaml \
     --output-dir results
-
-uv run python -m lightspeed_evaluation.core.output.uaem_rollup \
-    --raw-scores results/uaem_raw_scores.jsonl --output-dir results
 ```
 
-The rollup writes `results/official_output_data_uaem_client.csv` — the
-UAEM-shaped tree (3 metric + 2 indicator + 1 criterion + 1 domain rows) —
-and prints the `quality_score` equivalent beside it for contrast.
+One command. `results/*_summary.json` gains a `rollup` section holding the
+UAEM-shaped tree, keyed by the agent under evaluation and then by evaluation
+level. No intermediate file and no second CLI invocation: the rollup is built
+from the native scores the results already carry.
 
-`uv sync` without `--extra uaem-poc` leaves the framework unregistered; the
-handler imports `client_side` lazily and the UAEM tests skip.
+`uv sync` without `--extra uaem-poc` leaves the framework unregistered.
+Configuring a `uaem_client:` metric then fails with the install command in
+the error, and the UAEM tests skip.
 
-## Two findings the code encodes
+## Three findings the code encodes
 
 **The score contract is `[0, 1]`, and one of these metrics is not.**
 `granularity_fit_score_model` is `[-1, 1]` with a `BETWEEN(0, 0)` pass
 condition. `MetricResult.score` is `ge=0, le=1` and pass/fail is
-`score >= threshold`, so the handler reports `1 - |x|` and the config uses a
+`score >= threshold`, so the reported score is `1 - |x|` and the config uses a
 threshold of `1.00`. Semantically equivalent, but only because of that
-transform — which is why the config comments it. The new
-`raw_score` / `score_min` / `score_max` fields give the native value an
-honest home, though the 2-tuple handler contract cannot populate them yet
-(see below).
+transform. `raw_score` / `score_min` / `score_max` / `pass_condition` now give
+the native value and its rule an honest home on the result, so the transform
+is visible in the output rather than only in a config comment.
+
+**The transform belongs to the library, and must land exactly once.**
+`1 - |x|` is both the normalization for a zero-centred metric *and* the
+`topic_fidelity` indicator formula. `client_side` owns it (`spec.score()`
+normalizes; `rollup_specs` aggregates), so this branch never writes it down.
+The rollup therefore reads `raw_score`, never `score` — feeding the reported
+score in applies the shape twice.
 
 **Aggregation order is load-bearing.** `1 - |x|` is non-linear, so
 mean-then-formula and formula-then-mean disagree: granularity rows of `-1`
-and `+1` give `1.0` one way and `0.0` the other. The rollup therefore reads
-raw scores from the sink, not the already-transformed scores in the results
-CSV, and means across rows before applying any formula. Pinned by
-`tests/unit/core/output/test_uaem_rollup.py`.
+and `+1` give `1.0` one way and `0.0` the other — opposite verdicts from the
+same two judgments. The rollup means across rows before applying any formula.
+Pinned by `tests/unit/core/metrics/test_uaem_rollup.py`.
+
+## Where approach A differs from approach B, in this framework
+
+Inside LSE the two integrations come out nearly the same size, and that is
+itself a result: the framework's handler contract is the dominant cost, not
+the library's architecture. The differences that survive:
+
+- **Who calls the model.** Here the handler does, through `BaseCustomLLM`
+  directly. On the lib-side branch an adapter class (`uaem/judge.py`)
+  implements the library's `JudgeLLM` protocol over the same client, because
+  the metric insists on holding one. That adapter is approach B's extra file.
+- **What the library can be asked for without a client.** `client_side`
+  answers `list_specs()` and the metric→indicator mapping from inert data.
+  `lib_side` has to construct metrics with a `None` judge to read the same
+  two things.
+- **Portability past this framework.** `client_side.integrations.managed`
+  can hand a metric to a host's *own* LLM-as-judge as prompt-plus-schema,
+  with no code of ours in the loop. That is outside LSE's reach — LSE has no
+  managed-judge concept — but it is the strongest argument for approach A,
+  and it covers one of the three metrics; the metric library's
+  `client_side/integrations/README.md` says exactly why the other two fall
+  short.
 
 ## Upstreamable parts
 
-Two commits on this branch are generic and stand on their own, independent
-of the spike. They are identical on both branches:
+Generic and independent of the spike; identical on both branches:
 
-- `feat(models): add raw_score and native score range to MetricResult` —
-  `score` stays normalised to `[0, 1]`, which statistics, `quality_score` and
-  the charts all rely on; metrics with another native scale get somewhere
-  honest to put the real value. Caveat: the handler contract is
-  `evaluate(...) -> tuple[Optional[float], str]` and `metric_metadata` is
-  filled from config rather than from the handler, so there is no in-band
-  channel and the column currently ships empty. Widening the contract to
-  return a result object is the real fix and is a breaking change.
-- `feat(llm): add optional system_prompt to BaseCustomLLM.call` — the call
-  previously sent one user message with no way to set a system role.
+- `raw_score` / `score_min` / `score_max` / `pass_condition` on
+  `MetricResult` — `score` stays normalised to `[0, 1]`, which statistics,
+  `quality_score` and the charts all rely on; metrics with another native
+  scale get somewhere honest to put the real value and its rule.
+- `ScoredMetric` as a handler return — the `evaluate(...) -> tuple[float, str]`
+  contract cannot carry those fields, so a handler that has them returns a
+  typed result instead. `ScoredMetric.from_handler` keeps every existing
+  2-tuple handler working untouched.
+- `EvaluationResult.agent` — results grouped by the system scored rather than
+  by the framework that scored it.
+- `JudgeOrchestrator.aggregate_native_score` — a panel's native score needs
+  its own rule per strategy; `max` follows the judge whose reported score won,
+  `average` means on the native scale, `majority_vote` contributes nothing
+  because its output is a vote with no corresponding score.
+- `system_prompt` on `BaseCustomLLM.call` — the call previously sent one user
+  message with no way to set a system role.
 
 Everything else is spike-specific and stays on the branch.

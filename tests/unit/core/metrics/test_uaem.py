@@ -6,8 +6,6 @@ Skipped unless the ``uaem-poc`` extra is installed, since the framework
 depends on the metric library it ships.
 """
 
-import json
-from pathlib import Path
 from typing import Any, Optional, cast
 
 import pytest
@@ -17,11 +15,10 @@ pytest.importorskip("client_side", reason="requires the uaem-poc extra")
 
 # pylint: disable=wrong-import-position
 from lightspeed_evaluation.core.metrics.uaem import (
-    RawScoreSink,
     UAEMClientMetrics,
     build_traces,
-    call_json,
-    to_lse_score,
+    call_judge,
+    format_pass_condition,
 )
 from lightspeed_evaluation.core.metrics.uaem import (
     metrics as metrics_module,
@@ -52,9 +49,10 @@ class StubLLM:
         prompt: str,
         return_single: bool = True,
         system_prompt: Optional[str] = None,
+        **kwargs: Any,
     ) -> str:
         """Return a canned structured reply for whichever judge prompt arrived."""
-        del return_single
+        del return_single, kwargs
         self.calls.append((prompt, system_prompt))
         if "requirements" in prompt:
             return '{"total_requirements": 4, "requirements_satisfied": 3}'
@@ -135,30 +133,40 @@ class TestTraceMapping:
         assert len(build_traces(data, conversation_scope())) == 1
 
 
-class TestScoreContract:
-    """Tests for to_lse_score."""
+class TestPassConditionRendering:
+    """Tests for format_pass_condition."""
 
-    def test_zero_one_metrics_pass_through(self) -> None:
-        """A proportion is reported unchanged."""
-        assert to_lse_score(0.73, score_min=0.0, score_max=1.0) == 0.73
+    def test_a_threshold_rule_renders_with_its_operand(self) -> None:
+        """The native rule is text because TracePassCondition has no str form."""
+        from client_side import get_spec  # pylint: disable=import-outside-toplevel
 
-    def test_signed_scale_is_normalised_as_one_minus_abs(self) -> None:
-        """A signed scale where 0 is ideal maps to 1 - |x|."""
-        assert to_lse_score(-0.5, score_min=-1.0, score_max=1.0) == 0.5
-        assert to_lse_score(0.0, score_min=-1.0, score_max=1.0) == 1.0
-        assert to_lse_score(1.0, score_min=-1.0, score_max=1.0) == 0.0
+        condition = get_spec(
+            "req_coverage_prop_model"
+        ).metadata.default_trace_pass_condition
+        assert format_pass_condition(condition) == "gte(0.9)"
+
+    def test_a_range_rule_renders_both_bounds(self) -> None:
+        """Granularity passes only at exactly 0, on its own [-1, 1] scale."""
+        from client_side import get_spec  # pylint: disable=import-outside-toplevel
+
+        condition = get_spec(
+            "granularity_fit_score_model"
+        ).metadata.default_trace_pass_condition
+        assert format_pass_condition(condition) == "between(0.0, 0.0)"
+
+    def test_no_condition_renders_as_nothing(self) -> None:
+        """A metric need not declare one."""
+        assert format_pass_condition(None) is None
 
 
 class TestStructuredOutputRetry:
-    """Tests for call_json."""
+    """Tests for call_judge."""
 
     def test_retries_once_on_an_unparsable_reply(self) -> None:
         """A judge that wraps JSON in prose gets one corrective retry."""
-        from client_side import (  # pylint: disable=import-outside-toplevel
-            get_spec,
-        )
+        from client_side import get_spec  # pylint: disable=import-outside-toplevel
 
-        output_model = get_spec("granularity_fit_score_model").output_model
+        spec = get_spec("granularity_fit_score_model")
 
         class FlakyLLM:
             """Replies with prose first, then valid JSON."""
@@ -171,22 +179,47 @@ class TestStructuredOutputRetry:
                 prompt: str,
                 return_single: bool = True,
                 system_prompt: Optional[str] = None,
+                **kwargs: Any,
             ) -> str:
                 """Return prose on the first call and JSON on the second."""
-                del prompt, return_single, system_prompt
+                del prompt, return_single, system_prompt, kwargs
                 self.calls += 1
                 return "sure thing!" if self.calls == 1 else '{"label": 1}'
 
         llm = FlakyLLM()
-        parsed = call_json(
+        parsed = call_judge(
             cast(Any, llm),
             system_prompt="s",
             user_prompt="u",
-            output_model=output_model,
+            output_model=spec.output_model,
+            parse=spec.parse,
         )
 
         assert parsed.label == 1
         assert llm.calls == 2
+
+    def test_the_parse_belongs_to_the_library(self) -> None:
+        """The spec's parser is used, fences and all — we do not re-derive it."""
+        from client_side import get_spec  # pylint: disable=import-outside-toplevel
+
+        spec = get_spec("granularity_fit_score_model")
+
+        class FencedLLM:
+            """Wraps its JSON in a markdown fence, as judges often do."""
+
+            def call(self, *_: Any, **__: Any) -> str:
+                """Return fenced JSON."""
+                return '```json\n{"label": 0}\n```'
+
+        parsed = call_judge(
+            cast(Any, FencedLLM()),
+            system_prompt="s",
+            user_prompt="u",
+            output_model=spec.output_model,
+            parse=spec.parse,
+        )
+
+        assert parsed.label == 0
 
 
 class TestHandler:
@@ -199,17 +232,71 @@ class TestHandler:
         metric_name: str,
         conv_data: EvaluationData,
         llm_manager: Any,
-        tmp_path: Path,
     ) -> None:
         """Every metric reports a score inside [0, 1]."""
-        sink = RawScoreSink(tmp_path / "raw.jsonl")
-        handler = UAEMClientMetrics(llm_manager, raw_sink=sink)
+        handler = UAEMClientMetrics(llm_manager)
 
-        score, reason = handler.evaluate(metric_name, conv_data, turn_scope(conv_data))
+        scored = handler.evaluate(metric_name, conv_data, turn_scope(conv_data))
 
-        assert score is not None
-        assert 0.0 <= score <= 1.0
-        assert metric_name in reason
+        assert scored.score is not None
+        assert 0.0 <= scored.score <= 1.0
+        assert metric_name in scored.reason
+
+    @pytest.mark.usefixtures("stub_llm")
+    @pytest.mark.parametrize("metric_name", UAEM_METRIC_NAMES)
+    def test_every_metric_carries_its_native_scale_in_band(
+        self,
+        metric_name: str,
+        conv_data: EvaluationData,
+        llm_manager: Any,
+    ) -> None:
+        """The rollup's input arrives on the result, not through a file.
+
+        This is the whole point of the handover: the native score, the
+        scale it lives on and the metric's own pass rule all reach
+        finalization on the object the handler returns.
+        """
+        handler = UAEMClientMetrics(llm_manager)
+
+        scored = handler.evaluate(metric_name, conv_data, turn_scope(conv_data))
+
+        assert scored.raw_score is not None
+        assert scored.score_min is not None and scored.score_max is not None
+        assert scored.pass_condition
+
+    @pytest.mark.usefixtures("stub_llm")
+    def test_the_native_score_is_not_the_reported_one(
+        self, conv_data: EvaluationData, llm_manager: Any
+    ) -> None:
+        """The rollup needs -1.0, not the 0.0 that gets reported.
+
+        Feeding the reported score to the rollup applies the indicator's
+        ``1 - |x|`` a second time and silently inverts the verdict.
+        """
+        handler = UAEMClientMetrics(llm_manager)
+
+        scored = handler.evaluate(
+            "granularity_fit_score_model", conv_data, turn_scope(conv_data)
+        )
+
+        assert scored.raw_score == pytest.approx(-1.0)
+        assert scored.score == pytest.approx(0.0)
+        assert (scored.score_min, scored.score_max) == (-1.0, 1.0)
+        assert scored.pass_condition == "between(0.0, 0.0)"
+
+    @pytest.mark.usefixtures("stub_llm")
+    def test_a_zero_to_one_metric_reports_its_native_score_unchanged(
+        self, conv_data: EvaluationData, llm_manager: Any
+    ) -> None:
+        """Only a metric off [0, 1] is transformed; the rest pass through."""
+        handler = UAEMClientMetrics(llm_manager)
+
+        scored = handler.evaluate(
+            "req_coverage_prop_model", conv_data, turn_scope(conv_data)
+        )
+
+        assert scored.raw_score == pytest.approx(0.75)
+        assert scored.score == pytest.approx(0.75)
 
     @pytest.mark.usefixtures("stub_llm")
     def test_unknown_metrics_are_rejected(
@@ -218,10 +305,25 @@ class TestHandler:
         """An unsupported metric name returns a null score and a reason."""
         handler = UAEMClientMetrics(llm_manager)
 
-        score, reason = handler.evaluate("nope", conv_data, turn_scope(conv_data))
+        scored = handler.evaluate("nope", conv_data, turn_scope(conv_data))
 
-        assert score is None
-        assert "Unsupported" in reason
+        assert scored.score is None
+        assert "Unsupported" in scored.reason
+
+    @pytest.mark.usefixtures("stub_llm")
+    def test_a_turn_with_nothing_to_score_is_not_a_failure(
+        self, llm_manager: Any
+    ) -> None:
+        """No query/response pair means no score, and no exception."""
+        handler = UAEMClientMetrics(llm_manager)
+        data = EvaluationData(
+            conversation_group_id="c", turns=[TurnData(turn_id="t1", query="q")]
+        )
+
+        scored = handler.evaluate("req_coverage_prop_model", data, turn_scope(data))
+
+        assert scored.score is None and scored.raw_score is None
+        assert "No usable query/response pairs" in scored.reason
 
     def test_system_prompt_is_sent_as_a_system_message(
         self, conv_data: EvaluationData, stub_llm: StubLLM, llm_manager: Any
@@ -237,34 +339,33 @@ class TestHandler:
         assert system_prompt is not None
         assert "evaluation judge" in system_prompt
 
-    @pytest.mark.usefixtures("stub_llm")
-    def test_sink_records_the_untransformed_score(
-        self, conv_data: EvaluationData, llm_manager: Any, tmp_path: Path
-    ) -> None:
-        """The rollup needs -1.0, not the 0.0 that gets reported."""
-        path = tmp_path / "raw.jsonl"
-        sink = RawScoreSink(path)
-        handler = UAEMClientMetrics(llm_manager, raw_sink=sink)
-
-        handler.evaluate(
-            "granularity_fit_score_model", conv_data, turn_scope(conv_data)
-        )
-
-        row = json.loads(path.read_text(encoding="utf-8").strip())
-        assert row["framework"] == "uaem_client"
-        assert row["raw_score"] == -1.0
-        assert row["lse_score"] == 0.0
-        assert row["turn_id"] == "t1"
-
     def test_conversation_level_scores_every_usable_turn(
         self, conv_data: EvaluationData, stub_llm: StubLLM, llm_manager: Any
     ) -> None:
         """Conversation scope judges each turn and averages across them."""
         handler = UAEMClientMetrics(llm_manager)
 
-        score, _ = handler.evaluate(
+        scored = handler.evaluate(
             "req_coverage_prop_model", conv_data, conversation_scope()
         )
 
-        assert score == pytest.approx(0.75)
+        assert scored.score == pytest.approx(0.75)
         assert len(stub_llm.calls) == 2
+
+    @pytest.mark.usefixtures("stub_llm")
+    def test_the_handler_holds_no_state_between_judges(
+        self, conv_data: EvaluationData, llm_manager: Any
+    ) -> None:
+        """A judge panel needs one handler per judge and nothing more.
+
+        Approach A's handler is a closure over a client and a lookup; there
+        is no per-run accumulator to reset, which is what makes the panel
+        case free.
+        """
+        first = UAEMClientMetrics(llm_manager)
+        second = UAEMClientMetrics(llm_manager)
+
+        a = first.evaluate("req_coverage_prop_model", conv_data, turn_scope(conv_data))
+        b = second.evaluate("req_coverage_prop_model", conv_data, turn_scope(conv_data))
+
+        assert a == b

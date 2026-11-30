@@ -2,7 +2,6 @@
 
 import json
 import logging
-import os
 import time
 from typing import Any, Optional
 
@@ -20,6 +19,7 @@ from lightspeed_evaluation.core.metrics.nlp import NLPMetrics
 from lightspeed_evaluation.core.metrics.ragas import RagasMetrics
 from lightspeed_evaluation.core.metrics.script import ScriptEvalMetrics
 from lightspeed_evaluation.core.models import (
+    EvaluationData,
     EvaluationRequest,
     EvaluationResult,
     EvaluationScope,
@@ -38,6 +38,24 @@ from lightspeed_evaluation.core.system.validator import (
 from lightspeed_evaluation.pipeline.evaluation.judges import JudgeOrchestrator
 
 logger = logging.getLogger(__name__)
+
+# Frameworks backed by a library this project does not install by default:
+# name -> install hint shown when a metric from that framework is configured
+# but the library is absent.
+_OPTIONAL_FRAMEWORK_INSTALL_HINTS = {
+    "uaem_client": "uv sync --extra uaem-poc",
+}
+
+
+def _unsupported_framework_reason(framework: str) -> str:
+    """Build the error reason for a framework not present in self.handlers."""
+    hint = _OPTIONAL_FRAMEWORK_INSTALL_HINTS.get(framework)
+    if hint is None:
+        return f"Unsupported framework: {framework}"
+    return (
+        f"Unsupported framework: {framework} (requires an optional metric "
+        f"library; install it with: {hint})"
+    )
 
 
 def _to_json_str(value: Any) -> Optional[str]:
@@ -152,16 +170,11 @@ class MetricsEvaluator:
         try:
             # pylint: disable=import-outside-toplevel
             from lightspeed_evaluation.core.metrics.uaem import (
-                DEFAULT_RAW_SCORE_PATH,
                 FRAMEWORK,
-                RawScoreSink,
                 UAEMClientMetrics,
             )
 
-            sink = RawScoreSink(
-                os.environ.get("UAEM_RAW_SCORES", DEFAULT_RAW_SCORE_PATH)
-            )
-            return {FRAMEWORK: UAEMClientMetrics(llm_manager, raw_sink=sink)}
+            return {FRAMEWORK: UAEMClientMetrics(llm_manager)}
         except ImportError:
             logger.debug(
                 "UAEM metrics unavailable; install the 'uaem-poc' extra to enable "
@@ -229,7 +242,7 @@ class MetricsEvaluator:
             # Route to appropriate handler
             if framework not in self.handlers:
                 return self._create_error_result(
-                    request, f"Unsupported framework: {framework}", start_time
+                    request, _unsupported_framework_reason(framework), start_time
                 )
 
             # Check required data for metric (after API call); skip with ERROR if missing
@@ -280,6 +293,7 @@ class MetricsEvaluator:
             return EvaluationResult(
                 **metric_result.model_dump(),
                 conversation_group_id=request.conv_data.conversation_group_id,
+                agent=self._resolve_agent(request.conv_data),
                 tag=request.conv_data.tag,
                 turn_id=request.turn_id,
                 metric_identifier=request.metric_identifier,
@@ -777,6 +791,7 @@ class MetricsEvaluator:
         evaluation_latency = _measure_latency(start_time)
         return EvaluationResult(
             conversation_group_id=request.conv_data.conversation_group_id,
+            agent=self._resolve_agent(request.conv_data),
             tag=request.conv_data.tag,
             turn_id=request.turn_id,
             metric_identifier=request.metric_identifier,
@@ -807,6 +822,31 @@ class MetricsEvaluator:
                 _to_json_str(turn_data.expected_tool_calls) if turn_data else None
             ),
         )
+
+    def _resolve_agent(self, conv_data: EvaluationData) -> Optional[str]:
+        """Name the agent under evaluation for this conversation.
+
+        Recorded on every result so finalization can group by the system
+        that was scored, so it has to name the system the responses came
+        from rather than echo whatever the config happens to hold.
+
+        The conversation's own ``agent`` wins: it is a per-conversation
+        statement of provenance, and it holds for pre-populated responses
+        just as much as for driven ones. ``agents.default.agent`` is only a
+        routing default, and routing is off when ``agents.enabled`` is
+        false, so it is not consulted then — the same short-circuit the
+        pipeline applies before resolving an agent config. The result is
+        None when nothing names an agent, as in an offline run over
+        pre-populated responses.
+        """
+        if conv_data.agent:
+            return conv_data.agent[0]
+        sys_config = self.config_loader.system_config
+        agents = sys_config.agents if sys_config is not None else None
+        if agents is None or not agents.enabled:
+            return None
+        default_agents = agents.default.agent
+        return default_agents[0] if default_agents else None
 
     def _determine_status(self, score: float, threshold: Optional[float]) -> str:
         """Determine evaluation status based on score and threshold."""
