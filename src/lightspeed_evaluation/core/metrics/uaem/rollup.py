@@ -76,7 +76,7 @@ def build_rollup_summary(
     Returns:
         agent -> evaluation level -> the metric/indicator/evaluation
         criterion/domain tree, or ``None`` when the ``uaem_lib`` framework
-        produced no native score this run or the ``uaem-poc`` extra is not
+        produced no native score this run or the metric library is not
         installed.
     """
     grouped = _group_native_scores(results)
@@ -84,7 +84,7 @@ def build_rollup_summary(
         return None
 
     try:
-        # Imported lazily: lib_side ships with the uaem-poc extra only.
+        # Imported lazily: lib_side is installed alongside, not depended on.
         from lib_side import rollup_scores  # pylint: disable=import-outside-toplevel
     except ImportError:
         logger.debug(

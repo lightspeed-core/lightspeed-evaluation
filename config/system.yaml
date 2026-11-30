@@ -315,7 +315,13 @@ storage:
       - json                  # Summary JSON with statistics
       - txt                   # Human-readable summary
 
-    # CSV columns to include
+    # CSV columns to include. Any name in SUPPORTED_CSV_COLUMNS may be added;
+    # these are supported but left out by default because they are empty for
+    # most metrics and runs:
+    #   agent           - agent under evaluation (empty for offline runs)
+    #   tag             - conversation tags
+    #   raw_score       - native-scale score, for metrics not scored on [0, 1]
+    #   pass_condition  - the metric's own pass rule, on its native scale
     csv_columns:
       - "conversation_group_id"
       - "turn_id"

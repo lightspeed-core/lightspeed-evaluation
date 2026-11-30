@@ -39,10 +39,11 @@ from lightspeed_evaluation.pipeline.evaluation.judges import JudgeOrchestrator
 
 logger = logging.getLogger(__name__)
 
-# Frameworks gated behind an optional extra: name -> install hint shown when
-# a metric from that framework is configured but the extra isn't installed.
+# Frameworks backed by a library this project does not depend on: name ->
+# install hint shown when a metric from that framework is configured but the
+# library is absent.
 _OPTIONAL_FRAMEWORK_INSTALL_HINTS = {
-    "uaem_lib": "pip install 'lightspeed-evaluation[uaem-poc]'",
+    "uaem_lib": "uv pip install -e <path to the uieintel-698 checkout>",
 }
 
 
@@ -52,8 +53,8 @@ def _unsupported_framework_reason(framework: str) -> str:
     if hint is None:
         return f"Unsupported framework: {framework}"
     return (
-        f"Unsupported framework: {framework} (requires an optional extra; "
-        f"install it with: {hint})"
+        f"Unsupported framework: {framework} (requires a library this project "
+        f"does not depend on; install it with: {hint})"
     )
 
 
@@ -153,10 +154,11 @@ class MetricsEvaluator:
         )
 
     def _create_uaem_handler(self, llm_manager: LLMManager) -> dict[str, Any]:
-        """Build the uaem_lib handler, if the uaem-poc extra is installed.
+        """Build the uaem_lib handler, if the metric library is installed.
 
-        The framework depends on the ``lib_side`` metric library, shipped
-        by the optional ``uaem-poc`` extra. A plain install skips it, and
+        The framework needs the ``lib_side`` metric library, which this
+        project does not depend on — it is installed alongside, see
+        UIEINTEL-698.md. Without it the handler is skipped, and
         configuring a ``uaem_lib:`` metric then produces the usual
         unsupported-framework error.
 
@@ -176,8 +178,8 @@ class MetricsEvaluator:
             return {FRAMEWORK: UAEMLibMetrics(llm_manager, self.embedding_manager)}
         except ImportError:
             logger.debug(
-                "UAEM metrics unavailable; install the 'uaem-poc' extra to enable "
-                "the uaem_lib framework"
+                "UAEM metrics unavailable; install the metrics-lib-lse-poc "
+                "library to enable the uaem_lib framework"
             )
             return {}
 
@@ -826,15 +828,25 @@ class MetricsEvaluator:
         """Name the agent under evaluation for this conversation.
 
         Recorded on every result so finalization can group by the system
-        that was scored. The conversation's own override wins, then the
-        configured default; None when no agent is configured at all, as in
-        an offline run over pre-populated responses.
+        that was scored, so it has to name the system the responses came
+        from rather than echo whatever the config happens to hold.
+
+        The conversation's own ``agent`` wins: it is a per-conversation
+        statement of provenance, and it holds for pre-populated responses
+        just as much as for driven ones. ``agents.default.agent`` is only a
+        routing default, and routing is off when ``agents.enabled`` is
+        false, so it is not consulted then — the same short-circuit the
+        pipeline applies before resolving an agent config. The result is
+        None when nothing names an agent, as in an offline run over
+        pre-populated responses.
         """
         if conv_data.agent:
             return conv_data.agent[0]
         sys_config = self.config_loader.system_config
         agents = sys_config.agents if sys_config is not None else None
-        default_agents = agents.default.agent if agents is not None else None
+        if agents is None or not agents.enabled:
+            return None
+        default_agents = agents.default.agent
         return default_agents[0] if default_agents else None
 
     def _determine_status(self, score: float, threshold: Optional[float]) -> str:

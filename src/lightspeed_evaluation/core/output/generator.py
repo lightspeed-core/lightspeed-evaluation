@@ -771,7 +771,7 @@ def _build_uaem_rollup_section(
     """Build the ``rollup`` section of the JSON summary, when applicable.
 
     Imported lazily: the ``uaem`` metrics package has no hard dependency on
-    the ``uaem-poc`` extra, but the rollup it produces does, and a run that
+    the metric library, but the rollup it produces does, and a run that
     never used the ``uaem_lib`` framework should not gain an empty section.
 
     Args:

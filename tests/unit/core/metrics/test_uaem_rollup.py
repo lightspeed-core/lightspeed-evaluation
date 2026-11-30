@@ -4,14 +4,14 @@
 
 The rollup math is the metric library's (``lib_side.rollup_scores``); these
 tests only cover which of this run's results are passed to it and how they
-are grouped. Skipped unless the ``uaem-poc`` extra is installed.
+are grouped. Skipped unless the metric library is installed.
 """
 
 from typing import Optional
 
 import pytest
 
-pytest.importorskip("lib_side", reason="requires the uaem-poc extra")
+pytest.importorskip("lib_side", reason="requires metrics-lib-lse-poc")
 
 # pylint: disable=wrong-import-position
 from lightspeed_evaluation.core.metrics.uaem.rollup import build_rollup_summary

@@ -41,7 +41,12 @@ exactly as `RagasMetrics` is today.
 ## Running it
 
 ```bash
-uv sync --extra uaem-poc --group dev
+uv sync --group dev
+# The metric library is installed alongside, not depended on — see
+# "Why the library is not an extra" below. --inexact on later syncs so
+# uv does not prune it back out.
+uv pip install -e ../uieintel-698
+
 export OPENAI_API_KEY=...
 
 uv run lightspeed-eval \
@@ -56,9 +61,41 @@ that run's `*_summary.json`, next to `summary_stats` and `results`. The key
 is nested `agent → evaluation level → tree`. A run that never used
 `uaem_lib` gets no `rollup` key at all.
 
-`uv sync` without `--extra uaem-poc` leaves the framework unregistered; the
-handler imports `lib_side` lazily, the rollup section is silently omitted,
-and the UAEM tests skip.
+A checkout without the metric library leaves the framework unregistered;
+the handler imports `lib_side` lazily, the rollup section is silently
+omitted, and the UAEM tests skip. Nothing errors until a `uaem_lib:` metric
+is actually configured, which then reports the install hint.
+
+### Why the library is not an extra
+
+The obvious shape — a `uaem-poc` extra plus a `[tool.uv.sources]` entry —
+does not work here, and the first revision of this branch proved it: every
+CI job went red, including `ruff`, `black` and `pydocstyle`, which have
+nothing to do with the spike.
+
+```
+error: Failed to generate package metadata for `metrics-lib-lse-poc==0.0.0 @ editable+../uieintel-698`
+  cause: Distribution not found at: file:///home/runner/work/lightspeed-evaluation/uieintel-698
+```
+
+`[tool.uv.sources]` is project-wide, not scoped to the extra that uses it,
+so a `uv sync` with no extras still has to resolve the entry. A git URL
+would not have helped: the library lives on an internal GitLab host that
+GitHub-hosted runners cannot reach, and would need a deploy key even if
+they could. Any declaration of this dependency in `pyproject.toml` breaks
+CI for everyone.
+
+So the branch declares nothing. `pyproject.toml` gains only a comment,
+`uv.lock` is untouched, and the library is installed alongside. The handler
+already imports `lib_side` lazily, so no source change was needed to
+support this.
+
+A side effect worth noting for the comparison: as an extra, the library
+added 640 lines of `uv.lock` churn and 37 transitive packages to this
+branch's diff. Both are now zero. Neither was ever an architectural cost of
+approach B — the packages come from `pydantic-ai`, a hard dependency of the
+shared UAEM taxonomy package, and the other branch's lock gained the
+identical 37.
 
 ## Two findings the code encodes
 

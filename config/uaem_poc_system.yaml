@@ -1,7 +1,7 @@
 # UIEINTEL-698 spike config: the coverage criterion scored through the
 # Ragas-style (approach B) metric library.
 #
-# uv sync --extra uaem-poc
+# uv sync --group dev && uv pip install -e ../uieintel-698
 # uv run lightspeed-eval --system-config config/uaem_poc_system.yaml \
 #     --eval-data config/uaem_poc_eval_data.yaml
 #
@@ -17,7 +17,8 @@ core:
   cache_enabled: false
   cache_base_dir: .caches
 
-# Both approaches must see the same judge for the §5.9 parity check.
+# Both approaches must see the same judge for the parity check in §5.9
+# "Acceptance criteria" of specs.md, in the uieintel-698 spike repo.
 llm_pool:
   defaults:
     timeout: 300
@@ -39,9 +40,12 @@ judge_panel:
   judges:
     - judge_gpt_4o_mini
     - judge_gpt_4_1_mini
-  # Panel off by default so scores stay comparable with the other branch.
-  # List the three metric ids here to exercise the panel path.
-  enabled_metrics: ["uaem_lib:req_coverage_prop_model"]
+  # Panel off by default so scores stay comparable with the approach A
+  # branch, `uieintel-698-client-side`, which ships the same empty list.
+  # List metric ids here to exercise the panel path — but a metric scored
+  # by a panel here and by a single judge there is no longer a parity
+  # measurement.
+  enabled_metrics: []
   aggregation_strategy: average
 
 embedding:

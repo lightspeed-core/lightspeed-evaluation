@@ -42,9 +42,9 @@ class UAEMLibMetrics:  # pylint: disable=too-few-public-methods
             embedding_manager: Embedding manager; unused by these metrics.
 
         Raises:
-            ImportError: If the uaem-poc extra is not installed.
+            ImportError: If the metric library is not installed.
         """
-        # Imported lazily: lib_side ships with the uaem-poc extra only.
+        # Imported lazily: lib_side is installed alongside, not depended on.
         from lib_side import build_metrics  # pylint: disable=import-outside-toplevel
 
         self.metrics = build_metrics(

@@ -17,6 +17,7 @@ from lightspeed_evaluation.core.models import (
     MetricResult,
     TurnData,
 )
+from lightspeed_evaluation.core.models.agents import AgentsConfig
 from lightspeed_evaluation.core.script import ScriptExecutionManager
 from lightspeed_evaluation.core.system.exceptions import EvaluationError
 from lightspeed_evaluation.core.system.loader import ConfigLoader
@@ -38,7 +39,7 @@ class TestMetricsEvaluator:
         assert evaluator.config_loader == config_loader
         assert evaluator.metric_manager == mock_metric_manager
         # ragas, deepeval, geval, custom, script, nlp, plus uaem_lib when
-        # the uaem-poc extra is installed.
+        # the metric library is installed.
         expected = 7 if "uaem_lib" in evaluator.handlers else 6
         assert len(evaluator.handlers) == expected
 
@@ -78,6 +79,83 @@ class TestMetricsEvaluator:
         assert result is not None
         assert result.agent is None
 
+    def test_result_falls_back_to_the_default_agent(
+        self, evaluator: MetricsEvaluator, config_loader: ConfigLoader
+    ) -> None:
+        """A conversation naming no agent inherits the configured default."""
+        evaluator.handlers["ragas"].evaluate.return_value = (0.85, "Good")
+        assert config_loader.system_config is not None
+        config_loader.system_config.agents = AgentsConfig.model_validate(
+            {
+                "enabled": True,
+                "default": {"agent": ["prod_bot"]},
+                "prod_bot": {"type": "http_api"},
+            }
+        )
+
+        turn_data = TurnData(turn_id="1", query="Query", response="Response")
+        conv_data = EvaluationData(conversation_group_id="test_conv", turns=[turn_data])
+        request = EvaluationRequest.for_turn(
+            conv_data, "ragas:faithfulness", 0, turn_data
+        )
+
+        result = evaluator.evaluate_metric(request)
+
+        assert result is not None
+        assert result.agent == "prod_bot"
+
+    def test_default_agent_is_ignored_when_agents_are_disabled(
+        self, evaluator: MetricsEvaluator, config_loader: ConfigLoader
+    ) -> None:
+        """A disabled default never ran, so it must not label the results.
+
+        'agents.default.agent' is a routing default. With routing off the
+        responses came from the eval data, and attributing them to the
+        default would key the whole rollup to an agent that produced none
+        of them.
+        """
+        evaluator.handlers["ragas"].evaluate.return_value = (0.85, "Good")
+        assert config_loader.system_config is not None
+        config_loader.system_config.agents = AgentsConfig.model_validate(
+            {
+                "enabled": False,
+                "default": {"agent": ["prod_bot"]},
+                "prod_bot": {"type": "http_api"},
+            }
+        )
+
+        turn_data = TurnData(turn_id="1", query="Query", response="Response")
+        conv_data = EvaluationData(conversation_group_id="test_conv", turns=[turn_data])
+        request = EvaluationRequest.for_turn(
+            conv_data, "ragas:faithfulness", 0, turn_data
+        )
+
+        result = evaluator.evaluate_metric(request)
+
+        assert result is not None
+        assert result.agent is None
+
+    def test_conversation_agent_survives_agents_being_disabled(
+        self, evaluator: MetricsEvaluator, config_loader: ConfigLoader
+    ) -> None:
+        """An explicit per-conversation agent is provenance, not routing."""
+        evaluator.handlers["ragas"].evaluate.return_value = (0.85, "Good")
+        assert config_loader.system_config is not None
+        config_loader.system_config.agents = AgentsConfig(enabled=False)
+
+        turn_data = TurnData(turn_id="1", query="Query", response="Response")
+        conv_data = EvaluationData(
+            conversation_group_id="test_conv", agent=["agent_a"], turns=[turn_data]
+        )
+        request = EvaluationRequest.for_turn(
+            conv_data, "ragas:faithfulness", 0, turn_data
+        )
+
+        result = evaluator.evaluate_metric(request)
+
+        assert result is not None
+        assert result.agent == "agent_a"
+
     def test_initialization_without_uaem_extra_skips_uaem_handler(
         self,
         config_loader: ConfigLoader,
@@ -85,11 +163,11 @@ class TestMetricsEvaluator:
         mock_script_manager: ScriptExecutionManager,
         mocker: MockerFixture,
     ) -> None:
-        """Without the uaem-poc extra, the framework still initializes normally.
+        """Without the metric library, the framework still initializes normally.
 
         Simulates "not installed" by forcing the lazy import in
-        ``_create_uaem_handler`` to fail, regardless of whether the
-        uaem-poc extra actually happens to be installed in the test env.
+        ``_create_uaem_handler`` to fail, regardless of whether
+        metrics-lib-lse-poc actually happens to be installed in the test env.
         """
         mocker.patch.dict(
             sys.modules, {"lightspeed_evaluation.core.metrics.uaem": None}
@@ -172,8 +250,8 @@ class TestMetricsEvaluator:
         assert result.result == "ERROR"
         assert result.score is None
         assert "uaem_lib" in result.reason
-        assert "uaem-poc" in result.reason
-        assert "pip install" in result.reason
+        assert "uieintel-698" in result.reason
+        assert "uv pip install" in result.reason
 
     def test_initialization_raises_error_without_config(
         self,
