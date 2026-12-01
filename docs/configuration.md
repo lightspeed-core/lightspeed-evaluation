@@ -505,7 +505,7 @@ Run evaluation twice against the same `dataset_name` (for example baseline vs ca
 ### MLflow Backend (Optional)
 Export evaluation metrics, traces, and results to [MLflow](https://mlflow.org) for experiment tracking and comparison. Creates one MLflow run per evaluation run, logs metrics incrementally as each result arrives, and writes aggregates plus a results table at finalize.
 
-Requires MLflow (`mlflow>=2.14.0`):
+Requires MLflow (`mlflow>=3.18.0`):
 ```bash
 # Using pip
 pip install 'lightspeed-evaluation[mlflow]'
@@ -521,7 +521,8 @@ uv sync --extra mlflow
 | experiment_name | `"lightspeed_evaluation"` | MLflow experiment name to log runs under |
 
 > **Tracking URI:** Set `tracking_uri` in YAML or via `MLFLOW_TRACKING_URI`. The YAML field takes precedence when set. If neither is set, MLflow uses its default local tracking store.
-> **Error handling:** All MLflow SDK errors are caught and logged. MLflow failures never abort the evaluation pipeline.
+> **MLflow 3 local-store upgrade:** MLflow 3 does not enable the legacy FileStore by default. If an existing `./mlruns` FileStore is selected without a tracking URI, MLflow initialization can fail and this backend will not export data for that run. Follow the official [FileStore migration guide](https://mlflow.org/docs/latest/self-hosting/migrate-from-file-store) to migrate to a database backend (for example `mlflow migrate-filestore --source ./mlruns --target sqlite:///mlflow.db`), then configure `tracking_uri` accordingly. Pay attention to the guide's prerequisites — stop all writers before migrating, migrate into a fresh target, and retain access to the original artifact locations, since migration copies metadata only. As a temporary compatibility option, `MLFLOW_ALLOW_FILE_STORE=true` re-enables the FileStore for the process that opens it; prefer migration for ongoing use.
+> **Error handling:** All MLflow SDK errors are caught and logged. MLflow failures never abort the evaluation pipeline; a failed backend initialization means that run's MLflow exports are skipped.
 
 #### What is logged
 
@@ -548,13 +549,15 @@ mlflow ui
 # (do not pass a remote HTTP tracking URI to --backend-store-uri)
 ```
 
+If you migrated a legacy `./mlruns` FileStore to a database (see the MLflow 3 local-store upgrade note above), the `mlruns` directory still exists, so bare `mlflow ui` selects the FileStore and fails unless the compatibility flag is set. Point the UI at the migrated database instead, for example `mlflow ui --backend-store-uri sqlite:///mlflow.db`.
+
 Then open the experiment and run to inspect:
 
 | UI area | What to look for |
 |---------|------------------|
 | **Metrics** | Incremental series (`score/<metric>`, `pass/<metric>`, …) and finalize aggregates (`aggregate/mean_score`, `aggregate/pass_rate`, …) |
 | **Traces** | Per-result spans with query/response inputs and score/reason outputs |
-| **Artifacts** | `evaluation_results.json` table; registered-model artifact paths under `registered_models/` |
+| **Artifacts** | `evaluation_results.json` table; logged models (flat names starting with `registered_models_`) appear under the run's Models tab |
 | **Tags** | `eval_status` (`running` / `complete` / `failed`) |
 | **Registered models** | Entries named `provider>model` linked to the eval run |
 

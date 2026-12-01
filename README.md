@@ -418,7 +418,7 @@ The `storage` list in `system.yaml` selects where results go. You can use **seve
 | **Langfuse (optional)** | Export evaluation scores to [Langfuse](https://langfuse.com) for observability and analytics. Writes per-turn traces with per-metric scores incrementally (CSV-shaped metadata), then a run-level aggregate summary at finalize (including eval status). Optionally set `dataset_name` to also link those turns into a Langfuse Dataset **run** (Datasets → Runs) for side-by-side comparison. Requires `pip install 'lightspeed-evaluation[langfuse]'` or `uv sync --extra langfuse`. |
 | **MLflow (optional)** | Export metrics, traces, and results to [MLflow](https://mlflow.org) for experiment tracking. Logs incremental metrics, per-result traces, aggregates, a results table, and registered models (`provider>model`). Requires `pip install 'lightspeed-evaluation[mlflow]'` or `uv sync --extra mlflow`. |
 
-For field tables, full YAML examples (file-only, file + SQLite, file + Postgres, file + MLflow), CSV column reference, and notes on API token columns, see **[Storage](docs/configuration.md#storage)** in the configuration guide.
+For field tables, full YAML examples (file-only, file + SQLite, file + Postgres, file + MLflow), CSV column reference, and notes on API token columns, see **[Storage](docs/configuration.md#storage)** in the configuration guide. When upgrading an existing local MLflow `./mlruns` store to MLflow 3, migrate it to SQLite or temporarily enable `MLFLOW_ALLOW_FILE_STORE=true`; see the MLflow storage notes in the configuration guide.
 
 ### Input File Data Structure
 
