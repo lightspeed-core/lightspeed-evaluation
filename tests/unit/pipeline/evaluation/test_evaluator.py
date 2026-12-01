@@ -2,6 +2,7 @@
 
 """Unit tests for pipeline evaluation evaluator module."""
 
+import sys
 from typing import Optional
 
 import pytest
@@ -16,10 +17,13 @@ from lightspeed_evaluation.core.models import (
     MetricResult,
     TurnData,
 )
+from lightspeed_evaluation.core.models.agents import AgentsConfig
 from lightspeed_evaluation.core.script import ScriptExecutionManager
 from lightspeed_evaluation.core.system.exceptions import EvaluationError
 from lightspeed_evaluation.core.system.loader import ConfigLoader
 from lightspeed_evaluation.pipeline.evaluation.evaluator import MetricsEvaluator
+
+from .conftest import create_mock_llm_manager
 
 
 class TestMetricsEvaluator:
@@ -34,9 +38,219 @@ class TestMetricsEvaluator:
         """Test evaluator initialization."""
         assert evaluator.config_loader == config_loader
         assert evaluator.metric_manager == mock_metric_manager
-        assert (
-            len(evaluator.handlers) == 6
-        )  # ragas, deepeval, geval, custom, script, nlp
+        # ragas, deepeval, geval, custom, script, nlp, plus uaem_client when
+        # the uaem-client-side-poc extra is installed.
+        expected = 7 if "uaem_client" in evaluator.handlers else 6
+        assert len(evaluator.handlers) == expected
+
+    def test_result_records_the_agent_under_evaluation(
+        self, evaluator: MetricsEvaluator
+    ) -> None:
+        """Results carry the agent so finalization can group by it."""
+        evaluator.handlers["ragas"].evaluate.return_value = (0.85, "Good")
+
+        turn_data = TurnData(turn_id="1", query="Query", response="Response")
+        conv_data = EvaluationData(
+            conversation_group_id="test_conv", agent=["agent_a"], turns=[turn_data]
+        )
+        request = EvaluationRequest.for_turn(
+            conv_data, "ragas:faithfulness", 0, turn_data
+        )
+
+        result = evaluator.evaluate_metric(request)
+
+        assert result is not None
+        assert result.agent == "agent_a"
+
+    def test_result_agent_is_none_when_no_agent_is_configured(
+        self, evaluator: MetricsEvaluator
+    ) -> None:
+        """An offline run scores responses whose producer is unnamed."""
+        evaluator.handlers["ragas"].evaluate.return_value = (0.85, "Good")
+
+        turn_data = TurnData(turn_id="1", query="Query", response="Response")
+        conv_data = EvaluationData(conversation_group_id="test_conv", turns=[turn_data])
+        request = EvaluationRequest.for_turn(
+            conv_data, "ragas:faithfulness", 0, turn_data
+        )
+
+        result = evaluator.evaluate_metric(request)
+
+        assert result is not None
+        assert result.agent is None
+
+    def test_result_falls_back_to_the_default_agent(
+        self, evaluator: MetricsEvaluator, config_loader: ConfigLoader
+    ) -> None:
+        """A conversation naming no agent inherits the configured default."""
+        evaluator.handlers["ragas"].evaluate.return_value = (0.85, "Good")
+        assert config_loader.system_config is not None
+        config_loader.system_config.agents = AgentsConfig.model_validate(
+            {
+                "enabled": True,
+                "default": {"agent": ["prod_bot"]},
+                "prod_bot": {"type": "http_api"},
+            }
+        )
+
+        turn_data = TurnData(turn_id="1", query="Query", response="Response")
+        conv_data = EvaluationData(conversation_group_id="test_conv", turns=[turn_data])
+        request = EvaluationRequest.for_turn(
+            conv_data, "ragas:faithfulness", 0, turn_data
+        )
+
+        result = evaluator.evaluate_metric(request)
+
+        assert result is not None
+        assert result.agent == "prod_bot"
+
+    def test_default_agent_is_ignored_when_agents_are_disabled(
+        self, evaluator: MetricsEvaluator, config_loader: ConfigLoader
+    ) -> None:
+        """A disabled default never ran, so it must not label the results.
+
+        'agents.default.agent' is a routing default. With routing off the
+        responses came from the eval data, and attributing them to the
+        default would key the whole rollup to an agent that produced none
+        of them.
+        """
+        evaluator.handlers["ragas"].evaluate.return_value = (0.85, "Good")
+        assert config_loader.system_config is not None
+        config_loader.system_config.agents = AgentsConfig.model_validate(
+            {
+                "enabled": False,
+                "default": {"agent": ["prod_bot"]},
+                "prod_bot": {"type": "http_api"},
+            }
+        )
+
+        turn_data = TurnData(turn_id="1", query="Query", response="Response")
+        conv_data = EvaluationData(conversation_group_id="test_conv", turns=[turn_data])
+        request = EvaluationRequest.for_turn(
+            conv_data, "ragas:faithfulness", 0, turn_data
+        )
+
+        result = evaluator.evaluate_metric(request)
+
+        assert result is not None
+        assert result.agent is None
+
+    def test_conversation_agent_survives_agents_being_disabled(
+        self, evaluator: MetricsEvaluator, config_loader: ConfigLoader
+    ) -> None:
+        """An explicit per-conversation agent is provenance, not routing."""
+        evaluator.handlers["ragas"].evaluate.return_value = (0.85, "Good")
+        assert config_loader.system_config is not None
+        config_loader.system_config.agents = AgentsConfig(enabled=False)
+
+        turn_data = TurnData(turn_id="1", query="Query", response="Response")
+        conv_data = EvaluationData(
+            conversation_group_id="test_conv", agent=["agent_a"], turns=[turn_data]
+        )
+        request = EvaluationRequest.for_turn(
+            conv_data, "ragas:faithfulness", 0, turn_data
+        )
+
+        result = evaluator.evaluate_metric(request)
+
+        assert result is not None
+        assert result.agent == "agent_a"
+
+    def test_initialization_without_uaem_extra_skips_uaem_handler(
+        self,
+        config_loader: ConfigLoader,
+        mock_metric_manager: MetricManager,
+        mock_script_manager: ScriptExecutionManager,
+        mocker: MockerFixture,
+    ) -> None:
+        """Without the uaem-client-side-poc extra, the framework still initializes normally.
+
+        Simulates "not installed" by forcing the lazy import in
+        ``_create_uaem_handler`` to fail, regardless of whether
+        the uaem-client-side-poc extra actually happens to be installed in the test env.
+        """
+        mocker.patch.dict(
+            sys.modules, {"lightspeed_evaluation.core.metrics.uaem": None}
+        )
+        create_mock_llm_manager(mocker)
+        mocker.patch(
+            "lightspeed_evaluation.pipeline.evaluation.evaluator.EmbeddingManager"
+        )
+        mocker.patch("lightspeed_evaluation.pipeline.evaluation.evaluator.RagasMetrics")
+        mocker.patch(
+            "lightspeed_evaluation.pipeline.evaluation.evaluator.DeepEvalMetrics"
+        )
+        mocker.patch(
+            "lightspeed_evaluation.pipeline.evaluation.evaluator.CustomMetrics"
+        )
+        mocker.patch(
+            "lightspeed_evaluation.pipeline.evaluation.evaluator.ScriptEvalMetrics"
+        )
+        mocker.patch("lightspeed_evaluation.pipeline.evaluation.evaluator.NLPMetrics")
+
+        evaluator = MetricsEvaluator(
+            config_loader, mock_metric_manager, mock_script_manager
+        )
+
+        assert "uaem_client" not in evaluator.handlers
+        assert set(evaluator.handlers) == {
+            "ragas",
+            "deepeval",
+            "geval",
+            "custom",
+            "script",
+            "nlp",
+        }
+
+    def test_evaluate_uaem_metric_without_extra_errors_with_install_guidance(
+        self,
+        config_loader: ConfigLoader,
+        mock_metric_manager: MetricManager,
+        mock_script_manager: ScriptExecutionManager,
+        mocker: MockerFixture,
+    ) -> None:
+        """Selecting a uaem_client metric without the extra errors with guidance."""
+        mocker.patch.dict(
+            sys.modules, {"lightspeed_evaluation.core.metrics.uaem": None}
+        )
+        create_mock_llm_manager(mocker)
+        mocker.patch(
+            "lightspeed_evaluation.pipeline.evaluation.evaluator.EmbeddingManager"
+        )
+        mocker.patch("lightspeed_evaluation.pipeline.evaluation.evaluator.RagasMetrics")
+        mocker.patch(
+            "lightspeed_evaluation.pipeline.evaluation.evaluator.DeepEvalMetrics"
+        )
+        mocker.patch(
+            "lightspeed_evaluation.pipeline.evaluation.evaluator.CustomMetrics"
+        )
+        mocker.patch(
+            "lightspeed_evaluation.pipeline.evaluation.evaluator.ScriptEvalMetrics"
+        )
+        mocker.patch("lightspeed_evaluation.pipeline.evaluation.evaluator.NLPMetrics")
+
+        evaluator = MetricsEvaluator(
+            config_loader, mock_metric_manager, mock_script_manager
+        )
+
+        turn_data = TurnData(
+            turn_id="1",
+            query="What is Python?",
+            response="Python is a programming language.",
+            contexts=["Context"],
+        )
+        conv_data = EvaluationData(conversation_group_id="test_conv", turns=[turn_data])
+        request = EvaluationRequest.for_turn(
+            conv_data, "uaem_client:granularity_fit_score_model", 0, turn_data
+        )
+
+        result = evaluator.evaluate_metric(request)
+
+        assert result is not None
+        assert result.result == "ERROR"
+        assert result.score is None
+        assert "uaem_client" in result.reason
+        assert "uv sync --extra uaem-client-side-poc" in result.reason
 
     def test_initialization_raises_error_without_config(
         self,
