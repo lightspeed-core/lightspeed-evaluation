@@ -2,7 +2,7 @@
 
 """Unit tests for the uaem_client metric framework (prompt-only).
 
-Skipped unless the ``uaem-poc`` extra is installed, since the framework
+Skipped unless the ``uaem-client-side-poc`` extra is installed, since the framework
 depends on the metric library it ships.
 """
 
@@ -11,7 +11,7 @@ from typing import Any, Optional, cast
 import pytest
 from pytest_mock import MockerFixture
 
-pytest.importorskip("client_side", reason="requires the uaem-poc extra")
+pytest.importorskip("client_side", reason="requires the uaem-client-side-poc extra")
 
 # pylint: disable=wrong-import-position
 from lightspeed_evaluation.core.metrics.uaem import (

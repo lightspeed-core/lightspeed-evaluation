@@ -5,7 +5,7 @@ scoring functions and the result contract; this package makes the LLM
 call, so token tracking, the disk cache, SSL policy and retry config all
 stay in the framework rather than in the library.
 
-Requires the ``uaem-poc`` extra, which installs the metric library. The
+Requires the ``uaem-client-side-poc`` extra, which installs the metric library. The
 handler module imports it lazily, so a plain install is unaffected and the
 framework simply does not register.
 """

@@ -7,13 +7,8 @@ The sibling branch `uieintel-698-lib-side` integrates the *same three metrics*,
 with textually identical prompts and formulas, from a library of the other
 architecture. The diff of each branch against `b9004d8` is that approach's
 full integration cost, which is the measurement the spike exists to make.
-
-Both branches carry the **same generic groundwork** — the `ScoredMetric`
-handler return, the native-scale fields on `MetricResult`, `EvaluationResult.agent`,
-the panel's native aggregation. That is deliberate: if the two branches
-differed in their framework-side plumbing, the remaining diff would measure
-that difference rather than the architectures. What is left after the shared
-base is the integration itself.
+Both branches carry the same generic groundwork, so what is left after that
+shared base is the integration itself.
 
 **Not proposed for upstream.** See "Upstreamable parts" below.
 
@@ -32,8 +27,9 @@ of labour as `CustomMetrics`.
 | `config/uaem_poc_*.yaml` | Spike config and dataset |
 
 Plus registration: `pipeline/evaluation/evaluator.py` (handler table and
-panel-judge factory), `core/system/validator.py` (`METRIC_REQUIREMENTS`) and
-`core/output/generator.py` (the `rollup` section of `summary.json`).
+panel-judge factory), `core/system/validator.py` (`METRIC_REQUIREMENTS`),
+`core/output/generator.py` (the `rollup` section of `summary.json`) and
+`pyproject.toml` (the optional `uaem-client-side-poc` extra).
 
 `UAEMClientMetrics.evaluate()` renders `spec.render(**trace)`, calls the judge
 through `BaseCustomLLM`, parses with `spec.parse`, scores each trace with
@@ -49,7 +45,7 @@ metric library is bound to a client.
 ## Running it
 
 ```bash
-uv sync --extra uaem-poc --group dev
+uv sync --extra uaem-client-side-poc --group dev
 export OPENAI_API_KEY=...
 
 uv run lightspeed-eval \
@@ -61,11 +57,44 @@ uv run lightspeed-eval \
 One command. `results/*_summary.json` gains a `rollup` section holding the
 UAEM-shaped tree, keyed by the agent under evaluation and then by evaluation
 level. No intermediate file and no second CLI invocation: the rollup is built
-from the native scores the results already carry.
+from the native scores the results already carry. A run that never used
+`uaem_client` gets no `rollup` key at all.
 
-`uv sync` without `--extra uaem-poc` leaves the framework unregistered.
-Configuring a `uaem_client:` metric then fails with the install command in
-the error, and the UAEM tests skip.
+`uv sync` without `--extra uaem-client-side-poc` leaves the framework
+unregistered; the handler imports `client_side` lazily, the rollup section is
+silently omitted, and the UAEM tests skip. Nothing errors until a
+`uaem_client:` metric is actually configured, which then fails validation
+with the install command in the error.
+
+### What the extra costs
+
+**One package, and nothing transitive.** `metrics-lib-lse-poc` declares only
+`pydantic>=2.0`, which this project already depends on, so the lock goes from
+234 packages to 235 and gains 44 lines. The library's own `client-side` extra
+is not requested, and would add nothing if it were: `client_side` vendors the
+slice of UAEM it uses (`client_side/schema.py`, `hierarchy.py`,
+`indicators.py`, `official_output.py`), so its core is pure Python and
+pydantic. The host adapters under `client_side/integrations/` carry their own
+extras, and this branch uses none of them — it judges through
+`BaseCustomLLM`.
+
+### The CI caveat
+
+`[tool.uv.sources]` is project-wide, not scoped to the extra that uses it,
+so a `uv sync` with no extras still has to resolve the path entry pointing at
+the sibling `uieintel-698` checkout. On a GitHub-hosted runner, which has no
+such checkout, that fails for *every* job, including `ruff`, `black` and
+`pydocstyle`:
+
+```
+error: Failed to generate package metadata for `metrics-lib-lse-poc==0.0.0 @ editable+../uieintel-698`
+  cause: Distribution not found at: file:///home/runner/work/lightspeed-evaluation/uieintel-698
+```
+
+Both branches carry the entry and both are affected identically, which is the
+point: an asymmetry in how the two approaches install would contaminate the
+diff. CI goes green again for both the moment the PoC repo is published and
+the `[tool.uv.sources]` entry becomes a reachable git URL.
 
 ## Three findings the code encodes
 
@@ -74,7 +103,7 @@ the error, and the UAEM tests skip.
 condition. `MetricResult.score` is `ge=0, le=1` and pass/fail is
 `score >= threshold`, so the reported score is `1 - |x|` and the config uses a
 threshold of `1.00`. Semantically equivalent, but only because of that
-transform. `raw_score` / `score_min` / `score_max` / `pass_condition` now give
+transform. `raw_score` / `score_min` / `score_max` / `pass_condition` give
 the native value and its rule an honest home on the result, so the transform
 is visible in the output rather than only in a config comment.
 
@@ -95,7 +124,9 @@ Pinned by `tests/unit/core/metrics/test_uaem_rollup.py`.
 
 Inside LSE the two integrations come out nearly the same size, and that is
 itself a result: the framework's handler contract is the dominant cost, not
-the library's architecture. The differences that survive:
+the library's architecture. Both libraries vendor the same slice of UAEM, so
+both extras install one pydantic-only package and dependency weight is not a
+differentiator. What survives:
 
 - **Who calls the model.** Here the handler does, through `BaseCustomLLM`
   directly. On the lib-side branch an adapter class (`uaem/judge.py`)

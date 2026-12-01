@@ -42,9 +42,9 @@ class UAEMClientMetrics:  # pylint: disable=too-few-public-methods
             llm_manager: Pre-configured LLMManager with validated parameters.
 
         Raises:
-            ImportError: If the uaem-poc extra is not installed.
+            ImportError: If the uaem-client-side-poc extra is not installed.
         """
-        # Imported lazily: client_side ships with the uaem-poc extra only.
+        # Imported lazily: client_side ships with the uaem-client-side-poc extra only.
         from client_side import (  # pylint: disable=import-outside-toplevel
             get_spec,
             list_specs,

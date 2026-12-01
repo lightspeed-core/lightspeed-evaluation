@@ -84,7 +84,7 @@ def build_rollup_summary(
         return None
 
     try:
-        # Imported lazily: client_side ships with the uaem-poc extra only.
+        # Imported lazily: client_side ships with the uaem-client-side-poc extra only.
         from client_side import (  # pylint: disable=import-outside-toplevel
             rollup_specs,
         )

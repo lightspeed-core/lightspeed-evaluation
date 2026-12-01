@@ -79,7 +79,11 @@ langfuse = [
 # UAEM metric library - required for the uaem_client: framework
 # (UIEINTEL-698 spike). The handler imports it lazily, so a plain install
 # is unaffected and the framework simply does not register.
-uaem-poc = [
+#
+# No extra of the library's own is requested: `client_side` vendors the
+# slice of UAEM it uses, so the whole install is that library plus
+# `pydantic`, which this host already depends on.
+uaem-client-side-poc = [
     "metrics-lib-lse-poc",
 ]
 

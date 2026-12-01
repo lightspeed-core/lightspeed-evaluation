@@ -39,7 +39,7 @@ class TestMetricsEvaluator:
         assert evaluator.config_loader == config_loader
         assert evaluator.metric_manager == mock_metric_manager
         # ragas, deepeval, geval, custom, script, nlp, plus uaem_client when
-        # the uaem-poc extra is installed.
+        # the uaem-client-side-poc extra is installed.
         expected = 7 if "uaem_client" in evaluator.handlers else 6
         assert len(evaluator.handlers) == expected
 
@@ -163,11 +163,11 @@ class TestMetricsEvaluator:
         mock_script_manager: ScriptExecutionManager,
         mocker: MockerFixture,
     ) -> None:
-        """Without the uaem-poc extra, the framework still initializes normally.
+        """Without the uaem-client-side-poc extra, the framework still initializes normally.
 
         Simulates "not installed" by forcing the lazy import in
         ``_create_uaem_handler`` to fail, regardless of whether
-        the uaem-poc extra actually happens to be installed in the test env.
+        the uaem-client-side-poc extra actually happens to be installed in the test env.
         """
         mocker.patch.dict(
             sys.modules, {"lightspeed_evaluation.core.metrics.uaem": None}
@@ -250,7 +250,7 @@ class TestMetricsEvaluator:
         assert result.result == "ERROR"
         assert result.score is None
         assert "uaem_client" in result.reason
-        assert "uv sync --extra uaem-poc" in result.reason
+        assert "uv sync --extra uaem-client-side-poc" in result.reason
 
     def test_initialization_raises_error_without_config(
         self,

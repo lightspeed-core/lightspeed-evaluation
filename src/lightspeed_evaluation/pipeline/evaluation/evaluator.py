@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 # name -> install hint shown when a metric from that framework is configured
 # but the library is absent.
 _OPTIONAL_FRAMEWORK_INSTALL_HINTS = {
-    "uaem_client": "uv sync --extra uaem-poc",
+    "uaem_client": "uv sync --extra uaem-client-side-poc",
 }
 
 
@@ -154,10 +154,10 @@ class MetricsEvaluator:
         )
 
     def _create_uaem_handler(self, llm_manager: LLMManager) -> dict[str, Any]:
-        """Build the uaem_client handler, if the uaem-poc extra is installed.
+        """Build the uaem_client handler, if the uaem-client-side-poc extra is installed.
 
         The framework depends on the ``client_side`` metric library, shipped
-        by the optional ``uaem-poc`` extra. A plain install skips it, and
+        by the optional ``uaem-client-side-poc`` extra. A plain install skips it, and
         configuring a ``uaem_client:`` metric then produces the usual
         unsupported-framework error.
 
@@ -177,7 +177,7 @@ class MetricsEvaluator:
             return {FRAMEWORK: UAEMClientMetrics(llm_manager)}
         except ImportError:
             logger.debug(
-                "UAEM metrics unavailable; install the 'uaem-poc' extra to enable "
+                "UAEM metrics unavailable; install the 'uaem-client-side-poc' extra to enable "
                 "the uaem_client framework"
             )
             return {}

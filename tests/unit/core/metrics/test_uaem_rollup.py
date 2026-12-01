@@ -9,7 +9,7 @@ from typing import Any, Optional
 
 import pytest
 
-pytest.importorskip("client_side", reason="requires the uaem-poc extra")
+pytest.importorskip("client_side", reason="requires the uaem-client-side-poc extra")
 
 # pylint: disable=wrong-import-position
 from lightspeed_evaluation.core.metrics.uaem import (
