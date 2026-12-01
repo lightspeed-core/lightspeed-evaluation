@@ -76,11 +76,17 @@ langfuse = [
     "langfuse>=4.0.0,<5.0.0",
 ]
 
-# The uaem_lib: framework (UIEINTEL-698 spike) needs the `metrics-lib-lse-poc`
-# metric library. It is deliberately NOT declared as an extra: it lives on an
-# internal GitLab host that CI cannot reach, so any form of it here — local
-# path or git URL — fails `uv sync` for every job, including ones that never
-# touch the spike. Install it alongside instead; see UIEINTEL-698.md.
+# UAEM metric library - required for the uaem_lib: framework
+# (UIEINTEL-698 spike). The handler imports it lazily, so a plain install
+# is unaffected and the framework simply does not register.
+#
+# No extra of its own is requested: `lib_side` vendors the slice of UAEM it
+# needs, so its whole install is pydantic. The library's `lib-side` extra
+# carries only the bundled `PydanticAIJudge`, which this host replaces with
+# its own adapter over the managed judge client.
+uaem-lib-side-poc = [
+    "metrics-lib-lse-poc",
+]
 
 [dependency-groups]
 dev = [
@@ -159,6 +165,9 @@ explicit = true
 # Use CPU index for torch by default
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }
+# UIEINTEL-698 spike: the UAEM metric libraries live in the sibling
+# uieintel-698 repo. Replace with a git URL once the PoC repo is published.
+metrics-lib-lse-poc = { path = "../uieintel-698", editable = true }
 
 # Lock files:
 #   uv.lock     - CPU-only PyTorch (default, ~2GB)

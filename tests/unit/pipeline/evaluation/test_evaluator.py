@@ -250,8 +250,8 @@ class TestMetricsEvaluator:
         assert result.result == "ERROR"
         assert result.score is None
         assert "uaem_lib" in result.reason
-        assert "uieintel-698" in result.reason
-        assert "uv pip install" in result.reason
+        assert "uaem-lib-side-poc" in result.reason
+        assert "uv sync" in result.reason
 
     def test_initialization_raises_error_without_config(
         self,

@@ -143,7 +143,7 @@ class TestPassConditionFormatting:
     def test_threshold_and_interval_rules_are_rendered(self) -> None:
         """Both operators the library uses read on the native scale."""
         # pylint: disable=import-outside-toplevel
-        from metrics.schema import PassOperator, TracePassCondition
+        from lib_side.schema import PassOperator, TracePassCondition
 
         assert (
             format_pass_condition(

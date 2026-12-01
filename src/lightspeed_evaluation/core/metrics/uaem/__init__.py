@@ -5,10 +5,10 @@ judge client and an embedding client and injects them at construction, so
 token tracking, the disk cache, SSL policy and retry config stay in this
 framework rather than the library.
 
-Requires the ``metrics-lib-lse-poc`` library, which this project does not
-depend on (see UIEINTEL-698.md). The handler module imports ``lib_side``
-lazily, so a plain install is unaffected and the framework simply does not
-register.
+Requires the ``metrics-lib-lse-poc`` library, supplied by the optional
+``uaem-lib-side-poc`` extra (see UIEINTEL-698.md). The handler module imports
+``lib_side`` lazily, so a plain install is unaffected and the framework
+simply does not register.
 """
 
 from lightspeed_evaluation.core.metrics.uaem.common import (

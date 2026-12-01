@@ -84,7 +84,7 @@ def build_rollup_summary(
         return None
 
     try:
-        # Imported lazily: lib_side is installed alongside, not depended on.
+        # Imported lazily: lib_side comes from the optional uaem-lib-side-poc extra.
         from lib_side import rollup_scores  # pylint: disable=import-outside-toplevel
     except ImportError:
         logger.debug(

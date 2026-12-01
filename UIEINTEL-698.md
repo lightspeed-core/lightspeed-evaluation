@@ -26,7 +26,8 @@ results — the same division of labour as `RagasMetrics`.
 | `config/uaem_poc_*.yaml` | Spike config and dataset |
 
 Plus registration: `pipeline/evaluation/evaluator.py` (handler table and
-panel-judge factory) and `core/system/validator.py` (`METRIC_REQUIREMENTS`).
+panel-judge factory), `core/system/validator.py` (`METRIC_REQUIREMENTS`)
+and `pyproject.toml` (the optional `uaem-lib-side-poc` extra).
 
 `UAEMLibMetrics.__init__` calls `build_metrics(llm=UAEMJudgeLLM(...),
 embeddings=UAEMEmbeddingClient(...))`, and `evaluate()` then just calls
@@ -41,12 +42,7 @@ exactly as `RagasMetrics` is today.
 ## Running it
 
 ```bash
-uv sync --group dev
-# The metric library is installed alongside, not depended on — see
-# "Why the library is not an extra" below. --inexact on later syncs so
-# uv does not prune it back out.
-uv pip install -e ../uieintel-698
-
+uv sync --extra uaem-lib-side-poc --group dev
 export OPENAI_API_KEY=...
 
 uv run lightspeed-eval \
@@ -61,41 +57,46 @@ that run's `*_summary.json`, next to `summary_stats` and `results`. The key
 is nested `agent → evaluation level → tree`. A run that never used
 `uaem_lib` gets no `rollup` key at all.
 
-A checkout without the metric library leaves the framework unregistered;
-the handler imports `lib_side` lazily, the rollup section is silently
-omitted, and the UAEM tests skip. Nothing errors until a `uaem_lib:` metric
-is actually configured, which then reports the install hint.
+`uv sync` without `--extra uaem-lib-side-poc` leaves the framework
+unregistered; the handler imports `lib_side` lazily, the rollup section is
+silently omitted, and the UAEM tests skip. Nothing errors until a
+`uaem_lib:` metric is actually configured, which then fails with the
+install command in the error.
 
-### Why the library is not an extra
+### What the extra costs
 
-The obvious shape — a `uaem-poc` extra plus a `[tool.uv.sources]` entry —
-does not work here, and the first revision of this branch proved it: every
-CI job went red, including `ruff`, `black` and `pydocstyle`, which have
-nothing to do with the spike.
+**One package, and nothing transitive.** `metrics-lib-lse-poc` declares only
+`pydantic>=2.0`, which this project already depends on, so the lock goes from
+234 packages to 235 and gains 34 lines. `lib_side` vendors the slice of UAEM
+it needs (`lib_side/schema.py`, `hierarchy.py`, `indicators.py`,
+`official_output.py`), so no internal GitLab host is reached. The library's
+`lib-side` extra is deliberately *not* requested: it carries only the bundled
+`PydanticAIJudge`, which `core/metrics/uaem/judge.py` replaces with an
+adapter over the managed judge client.
+
+**Dependency weight is not an A-vs-B differentiator.** Approach A vendors the
+same slice, and its `uaem-client-side-poc` extra likewise installs one
+pydantic-only package.
+
+### The CI caveat
+
+`[tool.uv.sources]` is project-wide, not scoped to the extra that uses it,
+so a `uv sync` with no extras still has to resolve the path entry. On a
+GitHub-hosted runner, which has no sibling `uieintel-698` checkout, that
+fails for *every* job, including `ruff`, `black` and `pydocstyle`:
 
 ```
 error: Failed to generate package metadata for `metrics-lib-lse-poc==0.0.0 @ editable+../uieintel-698`
   cause: Distribution not found at: file:///home/runner/work/lightspeed-evaluation/uieintel-698
 ```
 
-`[tool.uv.sources]` is project-wide, not scoped to the extra that uses it,
-so a `uv sync` with no extras still has to resolve the entry. A git URL
-would not have helped: the library lives on an internal GitLab host that
-GitHub-hosted runners cannot reach, and would need a deploy key even if
-they could. Any declaration of this dependency in `pyproject.toml` breaks
-CI for everyone.
-
-So the branch declares nothing. `pyproject.toml` gains only a comment,
-`uv.lock` is untouched, and the library is installed alongside. The handler
-already imports `lib_side` lazily, so no source change was needed to
-support this.
-
-A side effect worth noting for the comparison: as an extra, the library
-added 640 lines of `uv.lock` churn and 37 transitive packages to this
-branch's diff. Both are now zero. Neither was ever an architectural cost of
-approach B — the packages come from `pydantic-ai`, a hard dependency of the
-shared UAEM taxonomy package, and the other branch's lock gained the
-identical 37.
+Vendoring UAEM does not fix this — the blocker is the path source, not what
+sits behind it, and a git URL would not help either while the PoC repo is
+unpublished and internal. Both branches now carry the entry and both are
+affected identically, which is the point: the spike compares two
+integrations, and an asymmetry in how they install would contaminate the
+diff. CI goes green again for both the moment the PoC repo is published and
+the `[tool.uv.sources]` entry becomes a reachable git URL.
 
 ## Two findings the code encodes
 

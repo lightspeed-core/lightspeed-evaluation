@@ -1,7 +1,7 @@
 # UIEINTEL-698 spike config: the coverage criterion scored through the
 # Ragas-style (approach B) metric library.
 #
-# uv sync --group dev && uv pip install -e ../uieintel-698
+# uv sync --extra uaem-lib-side-poc --group dev
 # uv run lightspeed-eval --system-config config/uaem_poc_system.yaml \
 #     --eval-data config/uaem_poc_eval_data.yaml
 #

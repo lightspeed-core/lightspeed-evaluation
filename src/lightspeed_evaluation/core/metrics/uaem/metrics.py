@@ -44,7 +44,7 @@ class UAEMLibMetrics:  # pylint: disable=too-few-public-methods
         Raises:
             ImportError: If the metric library is not installed.
         """
-        # Imported lazily: lib_side is installed alongside, not depended on.
+        # Imported lazily: lib_side comes from the optional uaem-lib-side-poc extra.
         from lib_side import build_metrics  # pylint: disable=import-outside-toplevel
 
         self.metrics = build_metrics(

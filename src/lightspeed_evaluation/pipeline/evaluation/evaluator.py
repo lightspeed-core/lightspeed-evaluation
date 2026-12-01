@@ -39,11 +39,11 @@ from lightspeed_evaluation.pipeline.evaluation.judges import JudgeOrchestrator
 
 logger = logging.getLogger(__name__)
 
-# Frameworks backed by a library this project does not depend on: name ->
-# install hint shown when a metric from that framework is configured but the
-# library is absent.
+# Frameworks backed by a library this project does not install by default:
+# name -> install hint shown when a metric from that framework is configured
+# but the library is absent.
 _OPTIONAL_FRAMEWORK_INSTALL_HINTS = {
-    "uaem_lib": "uv pip install -e <path to the uieintel-698 checkout>",
+    "uaem_lib": "uv sync --extra uaem-lib-side-poc",
 }
 
 
@@ -53,8 +53,8 @@ def _unsupported_framework_reason(framework: str) -> str:
     if hint is None:
         return f"Unsupported framework: {framework}"
     return (
-        f"Unsupported framework: {framework} (requires a library this project "
-        f"does not depend on; install it with: {hint})"
+        f"Unsupported framework: {framework} (requires an optional metric "
+        f"library; install it with: {hint})"
     )
 
 
@@ -154,11 +154,10 @@ class MetricsEvaluator:
         )
 
     def _create_uaem_handler(self, llm_manager: LLMManager) -> dict[str, Any]:
-        """Build the uaem_lib handler, if the metric library is installed.
+        """Build the uaem_lib handler, if the uaem-lib-side-poc extra is installed.
 
-        The framework needs the ``lib_side`` metric library, which this
-        project does not depend on — it is installed alongside, see
-        UIEINTEL-698.md. Without it the handler is skipped, and
+        The framework needs the ``lib_side`` metric library, supplied by
+        the optional ``uaem-lib-side-poc`` extra. A plain install skips it, and
         configuring a ``uaem_lib:`` metric then produces the usual
         unsupported-framework error.
 
@@ -178,8 +177,8 @@ class MetricsEvaluator:
             return {FRAMEWORK: UAEMLibMetrics(llm_manager, self.embedding_manager)}
         except ImportError:
             logger.debug(
-                "UAEM metrics unavailable; install the metrics-lib-lse-poc "
-                "library to enable the uaem_lib framework"
+                "UAEM metrics unavailable; install the 'uaem-lib-side-poc' extra to "
+                "enable the uaem_lib framework"
             )
             return {}
 
