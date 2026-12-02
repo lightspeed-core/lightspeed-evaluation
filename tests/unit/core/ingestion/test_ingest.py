@@ -43,7 +43,7 @@ def _write_config(path: Path, export_path: Path) -> None:
                 query: "observations[?name=='supervisor'].output.intent.exit_reason | [-1]"
                 role: model
                 values:
-                  resolved: {{polarity: positive, strength: weak, type: inferred}}
+                  resolved: {{polarity: positive, type: inferred}}
             """))
 
 
@@ -220,7 +220,6 @@ def test_ingest_file_source_end_to_end(tmp_path: Path) -> None:
         "value": "resolved",
         "role": "model",
         "polarity": "positive",
-        "strength": 0.5,
         "type": "inferred",
     }
 

@@ -236,7 +236,39 @@ def fetch_api(client: Any, source: SourceConfig) -> list[dict[str, Any]]:
     for name in query.observation_names or [None]:
         for obs_type in _split_types(query.observation_types):
             _fetch_page(client, query, (name, obs_type), observations)
+    _backfill_session_ids(client, observations)
     return observations
+
+
+def _backfill_session_ids(client: Any, observations: list[dict[str, Any]]) -> None:
+    """Attach the trace-level ``sessionId`` to observations that lack it.
+
+    The observations endpoint does not return ``sessionId`` (it is a trace-level
+    field), so conversation grouping would otherwise fall back to ``traceId`` and
+    fragment multi-turn sessions. Fetch each trace once and backfill its session id.
+    """
+    missing: dict[str, list[dict[str, Any]]] = {}
+    for obs in observations:
+        if obs.get("sessionId") or obs.get("session_id"):
+            continue
+        trace_id = obs.get("traceId") or obs.get("trace_id")
+        if trace_id:
+            missing.setdefault(str(trace_id), []).append(obs)
+    if not missing:
+        return
+    logger.info("Backfilling sessionId for %d trace(s)", len(missing))
+    for trace_id, obs_list in missing.items():
+        try:
+            trace = client.api.trace.get(trace_id)
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            logger.warning("Could not fetch trace %s for sessionId: %s", trace_id, e)
+            continue
+        session_id = getattr(trace, "session_id", None) or getattr(
+            trace, "sessionId", None
+        )
+        if session_id:
+            for obs in obs_list:
+                obs["sessionId"] = session_id
 
 
 def _read_file_rows(path: Path) -> list[dict[str, Any]]:

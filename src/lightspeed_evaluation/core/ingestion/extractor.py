@@ -51,11 +51,10 @@ def extract_signal(trace: dict[str, Any], spec: SignalSpec) -> Any:
 
 
 def _enrich_signal(value: Any, spec: SignalSpec) -> dict[str, Any]:
-    """Attach polarity/strength/type to a raw value using the signal's config.
+    """Attach polarity/type to a raw value using the signal's config.
 
     The enriched object travels on the turn (and onto results), so curation reads
-    interpreted signals without re-reading this config. Unlisted values are
-    neutral with zero weight.
+    interpreted signals without re-reading this config. Unlisted values are neutral.
     """
     enriched: dict[str, Any] = {"value": value}
     if spec.role is not None:
@@ -63,11 +62,9 @@ def _enrich_signal(value: Any, spec: SignalSpec) -> dict[str, Any]:
     value_spec = spec.values.get(str(value))
     if value_spec is not None:
         enriched["polarity"] = value_spec.polarity
-        enriched["strength"] = value_spec.strength
         enriched["type"] = value_spec.type
     else:
         enriched["polarity"] = "neutral"
-        enriched["strength"] = 0.0
         enriched["type"] = None
     return enriched
 

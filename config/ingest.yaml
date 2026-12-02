@@ -24,14 +24,16 @@ turn:
   context_cap: 2000
 
 # Signals: a JMESPath query + per-value interpretation, written onto each turn.
-#   strength: weak (0.5) | strong (1.0) | float in [0, 1]
-#   type:     free-form, recorded for analysis
+#   polarity: positive | negative | neutral  (drives bucketing)
+#   type:     free-form reliability tag (e.g. inferred / deterministic / human);
+#             shown next to the signal in the curate review queue so a reviewer
+#             knows how far to trust it when resolving an edge.
 signals:
   exit_reason:
     query: "observations[?name=='LangGraph'].output.context.exit_reason | [-1]"
     role: model
     values:
-      resolved:        {polarity: positive, strength: weak,   type: inferred}
-      escalated:       {polarity: negative, strength: strong, type: deterministic}
-      aborted_or_done: {polarity: negative, strength: weak,   type: inferred}
+      resolved:        {polarity: positive, type: inferred}
+      escalated:       {polarity: negative, type: deterministic}
+      aborted_or_done: {polarity: negative, type: inferred}
       # unlisted values (awaiting_*, turn_complete, none, ...) -> neutral
