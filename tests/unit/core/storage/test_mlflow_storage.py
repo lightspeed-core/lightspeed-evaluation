@@ -12,6 +12,7 @@ from lightspeed_evaluation.core.storage import create_pipeline_storage_backend
 from lightspeed_evaluation.core.storage.config import MLflowBackendConfig
 from lightspeed_evaluation.core.storage.mlflow_storage import (
     MLflowStorageBackend,
+    _logged_model_name,
     _registry_model_name,
 )
 from lightspeed_evaluation.core.storage.protocol import RunInfo
@@ -167,6 +168,70 @@ class TestMLflowStorageBackend:
         backend.initialize(RunInfo(name="test"))
         assert backend._run is None
         assert backend._client is None
+
+    def test_initialize_catches_non_mlflow_store_error(
+        self, mocker: MockerFixture
+    ) -> None:
+        """initialize() degrades to a no-op on non-MLflow store setup errors."""
+
+        class OperationalStoreError(Exception):
+            """Stands in for SQLAlchemy OperationalError (not in _MLFLOW_ERRORS)."""
+
+        mock_mlflow = mocker.MagicMock()
+        mock_mlflow.set_experiment.side_effect = OperationalStoreError(
+            "unable to open database file"
+        )
+
+        mocker.patch(
+            "lightspeed_evaluation.core.storage.mlflow_storage._HAS_MLFLOW",
+            True,
+        )
+        mocker.patch(
+            "lightspeed_evaluation.core.storage.mlflow_storage.importlib.import_module",
+            return_value=mock_mlflow,
+        )
+
+        backend = MLflowStorageBackend(MLflowBackendConfig())
+        backend.initialize(RunInfo(name="test"))
+
+        assert backend._run is None
+        assert backend._client is None
+
+        # The backend is a no-op after a failed initialization, never fatal.
+        backend.save_result(_make_result())
+        backend.finalize(success=True)
+
+    def test_initialize_ends_run_when_later_setup_fails(
+        self, mocker: MockerFixture
+    ) -> None:
+        """initialize() ends the started run when post-start_run setup fails."""
+        mock_run = mocker.MagicMock()
+        mock_mlflow = mocker.MagicMock()
+        mock_mlflow.start_run.return_value = mock_run
+        mock_mlflow.set_tag.side_effect = RuntimeError("store went away")
+
+        mocker.patch(
+            "lightspeed_evaluation.core.storage.mlflow_storage._HAS_MLFLOW",
+            True,
+        )
+        mocker.patch(
+            "lightspeed_evaluation.core.storage.mlflow_storage.importlib.import_module",
+            return_value=mock_mlflow,
+        )
+
+        backend = MLflowStorageBackend(MLflowBackendConfig())
+        backend.initialize(RunInfo(name="first"))
+
+        mock_mlflow.end_run.assert_called_once_with(status="FAILED")
+        assert backend._run is None
+        assert backend._client is None
+
+        # The leaked-run cleanup keeps the thread reusable: a second
+        # initialize() reaches start_run() again instead of failing on an
+        # already-active run.
+        mock_mlflow.set_tag.side_effect = None
+        backend.initialize(RunInfo(name="second"))
+        assert backend._run is mock_run
 
     def test_close_ends_run_as_failed(self, mocker: MockerFixture) -> None:
         """close() without finalize ends the run as FAILED."""
@@ -388,6 +453,27 @@ class TestMLflowMetricLogging:
         backend._client.end_run.assert_called_once_with(status="FINISHED")
         assert backend._run is None
 
+    def test_finalize_catches_non_mlflow_store_error(
+        self, mocker: MockerFixture
+    ) -> None:
+        """finalize() never raises on non-MLflow tracking-store errors."""
+
+        class OperationalStoreError(Exception):
+            """Stands in for SQLAlchemy OperationalError (not in _MLFLOW_ERRORS)."""
+
+        backend = _create_initialized_backend(mocker)
+        backend.save_result(_make_result())
+        backend._client.set_tag.side_effect = OperationalStoreError(
+            "unable to open database file"
+        )
+
+        # Must not raise: escaping would skip finalize for later storage
+        # backends and abort the pipeline's cleanup.
+        backend.finalize(success=True)
+
+        backend._client.end_run.assert_called_once_with(status="FINISHED")
+        assert backend._run is None
+
     def test_finalize_ends_run_as_failed(self, mocker: MockerFixture) -> None:
         """finalize(success=False) ends the run as FAILED with failed tag."""
         backend = _create_initialized_backend(mocker)
@@ -452,20 +538,34 @@ class TestMLflowMetricLogging:
         backend.finalize(success=True)
 
         assert backend._client.pyfunc.log_model.call_count >= 2
+        model_calls = backend._client.pyfunc.log_model.call_args_list
         registered_names = {
-            call.kwargs["registered_model_name"]
-            for call in backend._client.pyfunc.log_model.call_args_list
+            call.kwargs["registered_model_name"] for call in model_calls
         }
         assert registered_names == {
             "openai>gpt-4o-mini",
             "openai>text-embedding-3-small",
         }
+        assert all("artifact_path" not in call.kwargs for call in model_calls)
+        assert all("/" not in call.kwargs["name"] for call in model_calls)
 
     def test_registry_model_name_uses_gt_separator(self) -> None:
         """Registered model names use provider>model (MLflow forbids /)."""
         assert _registry_model_name("openai", "gpt-4o-mini") == "openai>gpt-4o-mini"
         assert _registry_model_name("  watsonx ", " granite ") == "watsonx>granite"
         assert _registry_model_name("", "gpt") == ""
+
+    def test_logged_model_name_sanitizes_sql_store_forbidden_characters(self) -> None:
+        """Logged-model names are flat and valid for SQL-backed tracking stores."""
+        name = _logged_model_name("judge:primary", "open.ai%", "gpt-4.1'quote\"")
+
+        assert name == "registered_models_judge_primary_open_ai__gpt-4_1_quote_"
+        forbidden = ("/", "\\", ":", ".", "%", "'", '"')
+        assert not any(character in name for character in forbidden)
+
+        long_name = _logged_model_name("r" * 100, "p" * 100, "m" * 100)
+        assert len(long_name) <= 250
+        assert not any(character in long_name for character in forbidden)
 
 
 class TestMLflowPerMetricAggregates:

@@ -6,7 +6,7 @@ changes to the runner, API, or pipeline modules.
 
 Install with: ``pip install 'lightspeed-evaluation[mlflow]'``
 
-Requires **MLflow** (``mlflow>=2.14.0``) for tracing support via ``start_span()``.
+Requires **MLflow** (``mlflow>=3.18.0``) for tracing and model logging support.
 
 Credentials are resolved from :class:`MLflowBackendConfig` fields first,
 then from ``MLFLOW_TRACKING_URI`` environment variable as fallback (standard
@@ -114,8 +114,10 @@ class MLflowStorageBackend:
     Results with ``score=None`` (ERROR/SKIPPED) are skipped from numeric
     scoring but their pass/fail status is still logged.
 
-    All MLflow SDK errors are caught and logged — they never fail
-    the evaluation pipeline.
+    All MLflow errors — including non-SDK store failures during
+    initialization — are caught and logged; they never fail the evaluation
+    pipeline. A failed initialization degrades this backend to a no-op for
+    that run.
     """
 
     def __init__(
@@ -151,6 +153,10 @@ class MLflowStorageBackend:
     def initialize(self, run_info: RunInfo) -> None:
         """Set the MLflow experiment and start a new run.
 
+        Never raises: any initialization failure is logged and degrades
+        this backend to a no-op for the run, so the evaluation continues
+        without MLflow export.
+
         Args:
             run_info: Information about the evaluation run.
         """
@@ -179,9 +185,14 @@ class MLflowStorageBackend:
             self._log_run_params(run_name, run_info)
             self._client.set_tag("eval_status", "running")
             logger.info("MLflow backend initialized (run_id=%s)", run_info.run_id)
-        except _MLFLOW_ERRORS:
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Initialization failures must never abort the evaluation; the
+            # backend degrades to a no-op (logged) instead. Broader than
+            # _MLFLOW_ERRORS because tracking-store setup can raise
+            # non-MLflow errors (e.g. SQLAlchemy OperationalError).
             logger.exception("mlflow: failed to initialize run")
-            self._run = None
+            # _end_run releases the fluent active-run slot and clears _run.
+            self._end_run(status="FAILED")
             self._client = None
 
     def save_result(self, result: EvaluationResult) -> None:
@@ -196,7 +207,10 @@ class MLflowStorageBackend:
         try:
             self._log_result_metrics(result)
             self._log_result_trace(result)
-        except _MLFLOW_ERRORS:
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Never abort the evaluation: tracking-store failures (including
+            # non-MLflow errors like SQLAlchemy OperationalError) degrade
+            # this backend to skipping the affected result.
             logger.exception("mlflow: failed to log result at step %d", self._acc.step)
 
     def save_run(self, results: list[EvaluationResult]) -> None:
@@ -212,7 +226,7 @@ class MLflowStorageBackend:
             try:
                 self._log_result_metrics(result)
                 self._log_result_trace(result)
-            except _MLFLOW_ERRORS:
+            except Exception:  # pylint: disable=broad-exception-caught
                 logger.exception(
                     "mlflow: failed to log result at step %d", self._acc.step
                 )
@@ -242,7 +256,11 @@ class MLflowStorageBackend:
             self._register_models()
             self._log_aggregate_metrics()
             self._log_results_table()
-        except _MLFLOW_ERRORS:
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Never abort the evaluation or block finalize for later storage
+            # backends in the composite: tracking-store failures (including
+            # non-MLflow errors like SQLAlchemy OperationalError) are logged
+            # and the run is still ended below.
             logger.exception("mlflow: failed to log aggregate metrics or table")
         finally:
             self._end_run(status=status)
@@ -254,6 +272,11 @@ class MLflowStorageBackend:
     def _end_run(self, status: str = "FINISHED") -> None:
         """Safely end the active MLflow run with the given status.
 
+        Never raises: cleanup must not abort the evaluation, including
+        from non-MLflow store errors. If ``start_run()`` succeeded but
+        later initialization failed, ending the run also releases the
+        fluent-API active-run slot for this thread.
+
         Args:
             status: MLflow run status — typically ``FINISHED`` or ``FAILED``.
         """
@@ -262,10 +285,10 @@ class MLflowStorageBackend:
                 if status == "FAILED":
                     try:
                         self._client.set_tag("eval_status", "failed")
-                    except _MLFLOW_ERRORS:
+                    except Exception:  # pylint: disable=broad-exception-caught
                         logger.debug("mlflow: set_tag(eval_status) raised; ignoring")
                 self._client.end_run(status=status)
-            except _MLFLOW_ERRORS:
+            except Exception:  # pylint: disable=broad-exception-caught
                 logger.debug("mlflow: end_run raised; ignoring")
         self._run = None
 
@@ -316,15 +339,10 @@ class MLflowStorageBackend:
                 continue
             seen.add(registry_name)
 
-            artifact_path = (
-                f"registered_models/"
-                f"{_sanitize_artifact_segment(role)}_"
-                f"{_sanitize_artifact_segment(provider)}_"
-                f"{_sanitize_artifact_segment(model)}"
-            )
+            logged_model_name = _logged_model_name(role, provider, model)
             try:
                 self._client.pyfunc.log_model(
-                    artifact_path=artifact_path,
+                    name=logged_model_name,
                     python_model=model_ref,
                     registered_model_name=registry_name,
                     pip_requirements=["mlflow"],
@@ -683,11 +701,18 @@ def _registry_model_name(provider: str, model: str) -> str:
     return _truncate(f"{provider}>{model}", _MAX_METRIC_KEY_LEN)
 
 
-def _sanitize_artifact_segment(name: str) -> str:
-    """Sanitize a path segment for MLflow artifact paths."""
-    sanitized = name.replace("/", "_").replace(":", "_").replace(">", "_")
-    sanitized = sanitized.replace(" ", "_")
-    return _truncate(sanitized, 80)
+def _logged_model_name(role: str, provider: str, model: str) -> str:
+    """Build a flat, SQL-store-safe name for an MLflow logged model."""
+    parts = ("registered_models", role, provider, model)
+    return "_".join(_sanitize_model_name_segment(part) for part in parts)[:250]
+
+
+def _sanitize_model_name_segment(name: str) -> str:
+    """Sanitize one segment for an MLflow logged model name."""
+    sanitized = name
+    for character in ("/", "\\", ":", ">", ".", "%", "'", '"', " "):
+        sanitized = sanitized.replace(character, "_")
+    return sanitized[:80]
 
 
 def _sanitize_metric_key(name: str) -> str:
