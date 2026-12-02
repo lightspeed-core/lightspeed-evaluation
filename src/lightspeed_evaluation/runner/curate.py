@@ -14,7 +14,7 @@ import argparse
 import logging
 import sys
 
-from lightspeed_evaluation.core.curate import BUCKETS, ScopeOptions, curate
+from lightspeed_evaluation.core.curate import BUCKETS, curate
 
 logger = logging.getLogger(__name__)
 
@@ -48,19 +48,13 @@ def create_curate_parser() -> argparse.ArgumentParser:
         help="Directory for split YAMLs and report (default: output/curate)",
     )
     parser.add_argument(
-        "--conversation-scope",
-        action="store_true",
+        "--level",
+        choices=("turn", "conversation"),
+        default="turn",
         help=(
-            "Propagate each conversation's signals to all its turns (label the "
-            "whole arc, not just the signal-bearing turn)"
-        ),
-    )
-    parser.add_argument(
-        "--drop-signal-turn",
-        action="store_true",
-        help=(
-            "With --conversation-scope, exclude the signal-bearing turns from the "
-            "output instead of classifying them on their own signal"
+            "Bucketing granularity: 'turn' (per-turn metrics drive per-turn "
+            "buckets) or 'conversation' (conversation-level metrics drive one "
+            "bucket per conversation, reconciled against its outcome signal)"
         ),
     )
     return parser
@@ -75,7 +69,7 @@ def run_curate(args: argparse.Namespace) -> bool:
             args.eval_data,
             args.output_dir,
             args.curate_config,
-            ScopeOptions(args.conversation_scope, args.drop_signal_turn),
+            level=args.level,
         )
     except (FileNotFoundError, KeyError, ValueError) as e:
         print(f"\n❌ Curate failed: {e}")
