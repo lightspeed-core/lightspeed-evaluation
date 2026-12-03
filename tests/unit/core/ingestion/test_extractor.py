@@ -26,7 +26,6 @@ def _config(**overrides: object) -> IngestConfig:
                     "observations[?name=='supervisor']"
                     ".output.intent.exit_reason | [-1]"
                 ),
-                "role": "model",
                 "values": {
                     "resolved": {
                         "polarity": "positive",
@@ -232,7 +231,6 @@ def test_build_conversations_single_turn() -> None:
     # Signal is enriched at ingest with polarity/type.
     assert turn["signals"]["exit_reason"] == {
         "value": "resolved",
-        "role": "model",
         "polarity": "positive",
         "type": "inferred",
     }

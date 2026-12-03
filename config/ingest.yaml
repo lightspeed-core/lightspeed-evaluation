@@ -31,7 +31,6 @@ turn:
 signals:
   exit_reason:
     query: "observations[?name=='LangGraph'].output.context.exit_reason | [-1]"
-    role: model
     values:
       resolved:        {polarity: positive, type: inferred}
       escalated:       {polarity: negative, type: deterministic}

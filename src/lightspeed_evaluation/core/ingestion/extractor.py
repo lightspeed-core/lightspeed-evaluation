@@ -57,8 +57,6 @@ def _enrich_signal(value: Any, spec: SignalSpec) -> dict[str, Any]:
     interpreted signals without re-reading this config. Unlisted values are neutral.
     """
     enriched: dict[str, Any] = {"value": value}
-    if spec.role is not None:
-        enriched["role"] = spec.role
     value_spec = spec.values.get(str(value))
     if value_spec is not None:
         enriched["polarity"] = value_spec.polarity

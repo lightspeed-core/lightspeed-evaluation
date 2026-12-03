@@ -51,9 +51,6 @@ class SignalSpec(BaseModel):
         default_factory=dict,
         description="Optional raw-value -> mapped-value remap (keys compared as strings)",
     )
-    role: Optional[str] = Field(
-        default=None, description="Signal source role (e.g. human / model / mechanical)"
-    )
     values: dict[str, ValueSpec] = Field(
         default_factory=dict,
         description="Interpretation per raw value; unlisted values are treated as neutral",
