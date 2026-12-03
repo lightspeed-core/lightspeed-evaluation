@@ -75,10 +75,11 @@ def run_curate(args: argparse.Namespace) -> bool:
         print(f"\n❌ Curate failed: {e}")
         return False
 
-    print("\n🎉 Curate complete!")
+    unit = "conversations" if args.level == "conversation" else "turns"
+    print("\n✅ Curate complete!")
     for bucket in BUCKETS:
-        print(f"   {bucket:>12}: {report['bucket_turn_counts'].get(bucket, 0)} turns")
-    print(f"   {'skipped':>12}: {report['skipped_turns']} turns (no eval result)")
+        print(f"   {bucket:>12}: {report['bucket_turn_counts'].get(bucket, 0)} {unit}")
+    print(f"   {'skipped':>12}: {report['skipped_turns']} {unit} (no eval result)")
     print(f"   {'review items':>12}: {len(report['needs_review'])}")
     print(f"\n   Splits + report written to: {args.output_dir}")
     return True

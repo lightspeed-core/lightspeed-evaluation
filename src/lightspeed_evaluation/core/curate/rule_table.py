@@ -142,14 +142,14 @@ def _reconcile(
 
     ``agreeing``/``disagreeing`` are counts of signals (not weighted).
     """
-    opposite = "bad" if eval_result == "pass" else "good"
+    opposite = "negative" if eval_result == "pass" else "positive"
     phrase = _eval_phrase(eval_result, metric_results)
     t = _tally(eval_result, signals)
     agree, disagree = len(t.agreeing), len(t.disagreeing)
 
     if t.disagreeing:
         verb = "indicates" if disagree == 1 else "indicate"
-        reason = f"{phrase}, but {', '.join(t.disagreeing)} {verb} it was {opposite}"
+        reason = f"{phrase}, but {', '.join(t.disagreeing)} {verb} a {opposite} outcome"
         if t.agreeing:
             reason += f" (while {', '.join(t.agreeing)} agree with eval)"
         return "edge", agree, disagree, reason
