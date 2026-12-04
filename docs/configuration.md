@@ -31,7 +31,7 @@ Define a centralized pool of LLM configurations for the Judge Panel feature.
 |---------|-------------|
 | `llm_pool.defaults.cache_dir` | Cache directory (default: `.caches/llm_cache`) (_deprecated - use `core.cache_base_dir`_) |
 | `llm_pool.defaults.timeout` | Request timeout in seconds (default: `300`) |
-| `llm_pool.defaults.num_retries` | Retry attempts (default: `3`) |
+| `llm_pool.defaults.num_retries` | Retries after the first attempt for transient LLM failures — rate limits, timeouts, connection errors, and 5xx server errors (default: `3`, so up to 4 attempts total with exponential backoff). Client errors (e.g. 400, 401) are not retried; `0` makes a single attempt. Applies uniformly to all metric stacks (Ragas, DeepEval, custom) |
 | `llm_pool.defaults.parameters.temperature` | Sampling temperature |
 | `llm_pool.defaults.parameters.max_completion_tokens` | Max tokens in response |
 | `llm_pool.defaults.parameters.*` | Any additional provider-supported LLM parameter (e.g., `top_p`, `frequency_penalty`) |
@@ -117,7 +117,7 @@ This section configures LLM. It is used when `judge_panel` is not configured (ev
 | temperature | `0.0` | Generation temperature |
 | max_tokens |  `512` | Maximum tokens in response |
 | timeout | `300` | Request timeout in seconds |
-| num_retries | `3` | Maximum retry attempts |
+| num_retries | `3` | Retries after the first attempt for transient LLM failures (rate limits, timeouts, connection errors, 5xx); see `llm_pool.defaults.num_retries` above |
 | cache_dir | `".caches/llm_cache"` | Directory with cached LLM responses (_deprecated - use `core.cache_base_dir`_) |
 | cache_enabled | `true` | Is LLM cache enabled? (_deprecated - use `core.cache_enabled`_) |
 

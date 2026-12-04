@@ -39,6 +39,7 @@ FORBIDDEN_PARAMETER_KEYS = frozenset(
         # Operational fields (set via dedicated config)
         "timeout",
         "num_retries",
+        "max_retries",
         "ssl_verify",
         "ssl_cert_file",
         "cache_enabled",

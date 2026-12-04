@@ -25,7 +25,7 @@ class TestBaseCustomLLM:
         )
         mocker.patch.dict("os.environ", {"SSL_CERTIFI_BUNDLE": "/path/to/bundle.pem"})
 
-        BaseCustomLLM("gpt-4", {})
+        BaseCustomLLM("gpt-4", {"num_retries": 3})
 
         assert mock_litellm.ssl_verify == "/path/to/bundle.pem"
 
@@ -37,7 +37,7 @@ class TestBaseCustomLLM:
         )
         mocker.patch.dict("os.environ", {})
 
-        BaseCustomLLM("gpt-4", {"ssl_verify": False})
+        BaseCustomLLM("gpt-4", {"num_retries": 3, "ssl_verify": False})
 
         assert mock_litellm.ssl_verify is False
 
@@ -49,7 +49,7 @@ class TestBaseCustomLLM:
         mocker.patch("lightspeed_evaluation.core.llm.litellm_patch.litellm")
         mocker.patch.dict("os.environ", {})
 
-        BaseCustomLLM("gpt-4", {})
+        BaseCustomLLM("gpt-4", {"num_retries": 3})
 
         assert mock_litellm.drop_params is True
 
@@ -65,7 +65,9 @@ class TestBaseCustomLLM:
         mock_response.choices = [mock_choice]
         mock_litellm.completion.return_value = mock_response
 
-        llm = BaseCustomLLM("gpt-4", {"parameters": {"temperature": 0.0}})
+        llm = BaseCustomLLM(
+            "gpt-4", {"num_retries": 3, "parameters": {"temperature": 0.0}}
+        )
         result = llm.call("test prompt")
 
         assert result == "Test response"
@@ -76,7 +78,7 @@ class TestBaseCustomLLM:
         mocker.patch.dict("os.environ", {})
         mock_litellm.completion.side_effect = Exception("API Error")
 
-        llm = BaseCustomLLM("gpt-4", {})
+        llm = BaseCustomLLM("gpt-4", {"num_retries": 3})
 
         with pytest.raises(LLMError, match="LLM call failed"):
             llm.call("test prompt")
@@ -103,7 +105,9 @@ class TestBaseCustomLLMJudgeLLMTokenTracking:
         tracker.start()
 
         try:
-            llm = BaseCustomLLM("gpt-4", {"parameters": {"temperature": 0.0}})
+            llm = BaseCustomLLM(
+                "gpt-4", {"num_retries": 3, "parameters": {"temperature": 0.0}}
+            )
             llm.call("test prompt")
 
             # Tokens should be captured
@@ -131,7 +135,9 @@ class TestBaseCustomLLMJudgeLLMTokenTracking:
         temp.start()
         temp.stop()
 
-        llm = BaseCustomLLM("gpt-4", {"parameters": {"temperature": 0.0}})
+        llm = BaseCustomLLM(
+            "gpt-4", {"num_retries": 3, "parameters": {"temperature": 0.0}}
+        )
         result = llm.call("test prompt")
 
         # Should succeed without error
@@ -155,7 +161,9 @@ class TestBaseCustomLLMJudgeLLMTokenTracking:
         tracker.start()
 
         try:
-            llm = BaseCustomLLM("gpt-4", {"parameters": {"temperature": 0.0}})
+            llm = BaseCustomLLM(
+                "gpt-4", {"num_retries": 3, "parameters": {"temperature": 0.0}}
+            )
             llm.call("test prompt")
 
             # Tokens should NOT be captured due to cache hit

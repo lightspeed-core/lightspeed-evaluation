@@ -7,6 +7,7 @@ import litellm
 from litellm.exceptions import InternalServerError
 
 from lightspeed_evaluation.core.llm.litellm_patch import setup_litellm_ssl
+from lightspeed_evaluation.core.retry import llm_policy
 from lightspeed_evaluation.core.system.exceptions import LLMError
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,10 @@ class BaseCustomLLM:  # pylint: disable=too-few-public-methods
         litellm.drop_params = True
 
         setup_litellm_ssl(llm_params)
+
+        # LLM-interface retry policy from the shared engine; see
+        # core/retry.py for why the engine owns the attempt budget.
+        self._retry_policy = llm_policy(llm_params["num_retries"])
 
     def call(
         self,
@@ -55,14 +60,17 @@ class BaseCustomLLM:  # pylint: disable=too-few-public-methods
             "messages": [{"role": "user", "content": prompt}],
             "n": n,
             "timeout": self.llm_params.get("timeout"),
-            "num_retries": self.llm_params.get("num_retries"),
+            # Zero litellm's retry layers; the shared retry engine
+            # (self._retry_policy, wrapping this call) owns the budget.
+            "num_retries": 0,
+            "max_retries": 0,
             **self.llm_params.get("parameters", {}),
             **kwargs,
         }
 
         response = None
         try:
-            response = litellm.completion(**call_params)
+            response = self._retry_policy.wrap(litellm.completion)(**call_params)
 
             # Extract content from all choices
             results = []
