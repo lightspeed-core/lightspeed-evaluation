@@ -1,7 +1,15 @@
-# Optional curate overrides — pin combinations that should deviate from the algorithm.
+# Optional curate config.
 #   dataset-curator --results <summary.json> --curate-config config/curate.yaml
-# Each `match` keys on `eval` and/or signal names -> raw value; first match wins.
 
+# Per-metric threshold overrides: re-derive PASS/FAIL from the stored scores at
+# curate time (higher is better), so thresholds can be swept without re-running the
+# eval. Metric id -> threshold.
+thresholds: {}
+  # ragas:response_relevancy: 0.7
+  # deepeval:conversation_completeness: 0.9
+
+# Overrides — pin combinations that should deviate from the algorithm.
+# Each `match` keys on `eval` and/or signal names -> raw value; first match wins.
 overrides: []
   # - match: {eval: fail, exit_reason: resolved}
   #   bucket: edge

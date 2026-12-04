@@ -3,9 +3,22 @@
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 
-from lightspeed_evaluation.core.curate.splitter import ScopeOptions, curate
+from lightspeed_evaluation.core.curate.splitter import _signal_label, curate
+
+
+def test_signal_label_appends_type_when_present() -> None:
+    """A signal's type rides along with its value for the review queue."""
+    assert _signal_label(
+        "exit_reason", {"value": "escalated", "type": "deterministic"}
+    ) == ("exit_reason=escalated [deterministic]")
+
+
+def test_signal_label_omits_absent_type() -> None:
+    """A signal without a type renders as a bare name=value."""
+    assert _signal_label("uf", {"value": "positive"}) == "uf=positive"
 
 
 def _write_eval_data(path: Path, conversations: list, as_dict: bool = False) -> None:
@@ -23,9 +36,9 @@ def _write_results(path: Path, results: list) -> None:
         json.dump({"results": results}, f)
 
 
-def _es(polarity: str, strength: float, value: str = "v") -> dict:
+def _es(polarity: str, value: str = "v") -> dict:
     """An enriched signal as written at ingest time."""
-    return {"value": value, "polarity": polarity, "strength": strength, "type": "t"}
+    return {"value": value, "polarity": polarity, "type": "t"}
 
 
 def _base_conversations() -> list:
@@ -37,14 +50,14 @@ def _base_conversations() -> list:
                     "turn_id": "t1",  # pass + positive signals -> positive
                     "query": "q1",
                     "signals": {
-                        "user_feedback": _es("positive", 1.0, "positive"),
-                        "exit_reason": _es("positive", 0.5, "resolved"),
+                        "user_feedback": _es("positive", "positive"),
+                        "exit_reason": _es("positive", "resolved"),
                     },
                 },
                 {
                     "turn_id": "t2",  # fail + positive -> edge (review)
                     "query": "q2",
-                    "signals": {"user_feedback": _es("positive", 1.0, "positive")},
+                    "signals": {"user_feedback": _es("positive", "positive")},
                 },
                 {
                     "turn_id": "t3",  # pass + no signals -> unconfirmed
@@ -73,8 +86,8 @@ def _results_with_signals() -> list:
             "query": "q1",
             "response": "r1",
             "signals": {
-                "user_feedback": _es("positive", 1.0, "positive"),
-                "exit_reason": _es("positive", 0.5, "resolved"),
+                "user_feedback": _es("positive", "positive"),
+                "exit_reason": _es("positive", "resolved"),
             },
         },
         {
@@ -84,8 +97,8 @@ def _results_with_signals() -> list:
             "query": "q2",
             "response": "r2",
             "signals": {
-                "user_feedback": _es("negative", 1.0, "negative"),
-                "exit_reason": _es("negative", 1.0, "escalated"),
+                "user_feedback": _es("negative", "negative"),
+                "exit_reason": _es("negative", "escalated"),
             },
         },
     ]
@@ -123,7 +136,7 @@ def test_results_signals_take_precedence_over_eval_data(tmp_path: Path) -> None:
                     {
                         "turn_id": "t1",
                         "query": "q1",
-                        "signals": {"exit_reason": _es("negative", 1.0, "escalated")},
+                        "signals": {"exit_reason": _es("negative", "escalated")},
                     }
                 ],
             }
@@ -137,8 +150,8 @@ def test_results_signals_take_precedence_over_eval_data(tmp_path: Path) -> None:
                 "turn_id": "t1",
                 "result": "PASS",
                 "signals": {
-                    "user_feedback": _es("positive", 1.0, "positive"),
-                    "exit_reason": _es("positive", 0.5, "resolved"),
+                    "user_feedback": _es("positive", "positive"),
+                    "exit_reason": _es("positive", "resolved"),
                 },
             }
         ],
@@ -226,7 +239,7 @@ def test_curate_handles_multiple_metrics_per_turn(tmp_path: Path) -> None:
                 {
                     "turn_id": "t1",
                     "query": "q",
-                    "signals": {"user_feedback": _es("negative", 1.0, "negative")},
+                    "signals": {"user_feedback": _es("negative", "negative")},
                 }
             ],
         }
@@ -256,7 +269,7 @@ def _arc_conversation() -> list:
                 {
                     "turn_id": "t3",
                     "query": "q3",
-                    "signals": {"exit_reason": _es("positive", 0.5, "resolved")},
+                    "signals": {"exit_reason": _es("positive", "resolved")},
                 },
             ],
         }
@@ -281,92 +294,100 @@ def test_turn_scope_labels_only_signal_turn(tmp_path: Path) -> None:
     assert report["bucket_turn_counts"]["unconfirmed"] == 2
 
 
-def test_conversation_scope_propagates_to_whole_arc(tmp_path: Path) -> None:
-    """Conversation scope: the terminal signal labels every turn in the arc."""
+def test_conversation_level_buckets_per_conversation(tmp_path: Path) -> None:
+    """level=conversation: conversation metric verdict vs outcome signal, one unit."""
     eval_data, results, out = (tmp_path / n for n in ("e.yaml", "r.json", "o"))
-    _write_eval_data(eval_data, _arc_conversation())
-    _write_results(results, _arc_results())
-
-    report = curate(
-        str(results),
-        str(eval_data),
-        str(out),
-        scope=ScopeOptions(conversation_scope=True),
+    _write_eval_data(
+        eval_data,
+        [
+            {
+                "conversation_group_id": "c1",
+                "turns": [
+                    {"turn_id": "t1", "query": "q1"},
+                    {
+                        "turn_id": "t2",
+                        "query": "q2",
+                        "signals": {"exit_reason": _es("negative", "escalated")},
+                    },
+                ],
+            }
+        ],
     )
-    assert report["bucket_turn_counts"]["positive"] == 3
-    assert report["bucket_turn_counts"]["unconfirmed"] == 0
-    prop = report["signal_propagation"]
-    assert prop["scope"] == "conversation"
-    assert prop["turns_with_signal"] == 1
-    assert prop["turns_affected"] == 2
-
-
-def test_drop_signal_turn_excludes_the_holder(tmp_path: Path) -> None:
-    """Conversation scope + drop: the signal-bearing turn is excluded from output."""
-    eval_data, results, out = (tmp_path / n for n in ("e.yaml", "r.json", "o"))
-    _write_eval_data(eval_data, _arc_conversation())
-    _write_results(results, _arc_results())
-
-    report = curate(
-        str(results),
-        str(eval_data),
-        str(out),
-        scope=ScopeOptions(conversation_scope=True, drop_signal_turn=True),
-    )
-    assert report["bucket_turn_counts"]["positive"] == 2  # t1, t2
-    assert report["signal_propagation"]["excluded_turns"] == 1  # t3 dropped
-    positive = yaml.safe_load((out / "positive.yaml").read_text())
-    ids = {t["turn_id"] for c in positive for t in c["turns"]}
-    assert ids == {"t1", "t2"}
-    # The dropped signal turn is still counted, so provenance isn't silently 0.
-    assert report["bucket_provenance"]["positive"]["ignored"] == 1
-
-
-def test_conversation_scope_segments_multiple_signals(tmp_path: Path) -> None:
-    """Multiple signals split the convo into arcs; each labels the turns up to it."""
-    eval_data, results, out = (tmp_path / n for n in ("e.yaml", "r.json", "o"))
-    convs = [
-        {
-            "conversation_group_id": "c1",
-            "turns": [
-                {"turn_id": "t1", "query": "q1"},
-                {
-                    "turn_id": "t2",
-                    "query": "q2",
-                    "signals": {"exit_reason": _es("negative", 1.0, "escalated")},
-                },
-                {"turn_id": "t3", "query": "q3"},
-                {"turn_id": "t4", "query": "q4"},
-                {
-                    "turn_id": "t5",
-                    "query": "q5",
-                    "signals": {"exit_reason": _es("positive", 0.5, "resolved")},
-                },
-            ],
-        }
-    ]
-    _write_eval_data(eval_data, convs)
     _write_results(
         results,
         [
-            {"conversation_group_id": "c1", "turn_id": t, "result": "PASS"}
-            for t in ("t1", "t2", "t3", "t4", "t5")
+            {"conversation_group_id": "c1", "turn_id": "t1", "result": "PASS"},
+            {
+                "conversation_group_id": "c1",
+                "turn_id": None,
+                "metric_identifier": "deepeval:conversation_completeness",
+                "result": "FAIL",
+            },
         ],
     )
 
-    report = curate(
-        str(results),
-        str(eval_data),
-        str(out),
-        scope=ScopeOptions(conversation_scope=True),
+    report = curate(str(results), str(eval_data), str(out), level="conversation")
+    # completeness FAIL + escalated(neg) agree -> one negative conversation.
+    assert report["bucket_turn_counts"]["negative"] == 1
+    assert sum(report["bucket_turn_counts"].values()) == 1
+    negative = yaml.safe_load((out / "negative.yaml").read_text())
+    assert len(negative) == 1
+    assert negative[0]["curate"]["bucket"] == "negative"
+    assert len(negative[0]["turns"]) == 2  # whole conversation rides along
+
+
+def test_conversation_level_skips_without_verdict(tmp_path: Path) -> None:
+    """level=conversation: no conversation-level metric result -> skipped."""
+    eval_data, results, out = (tmp_path / n for n in ("e.yaml", "r.json", "o"))
+    _write_eval_data(eval_data, _arc_conversation())
+    _write_results(results, _arc_results())  # turn metrics only, no conv-level row
+
+    report = curate(str(results), str(eval_data), str(out), level="conversation")
+    assert sum(report["bucket_turn_counts"].values()) == 0
+    assert report["skipped_turns"] == 1
+
+
+def test_threshold_override_rederives_pass_fail(tmp_path: Path) -> None:
+    """curate.yaml thresholds re-derive PASS/FAIL from the stored score (no re-eval)."""
+    eval_data, results, out, cfg = (
+        tmp_path / n for n in ("e.yaml", "r.json", "o", "c.yaml")
     )
-    # Arc A (t1,t2) -> escalated(neg) vs eval pass = disagreement -> edge.
-    # Arc B (t3,t4,t5) -> resolved(pos) + eval pass = positive.
-    assert report["bucket_turn_counts"]["positive"] == 3
-    assert report["bucket_turn_counts"]["edge"] == 2
-    positive = yaml.safe_load((out / "positive.yaml").read_text())
-    ids = {t["turn_id"] for c in positive for t in c["turns"]}
-    assert ids == {"t3", "t4", "t5"}
+    _write_eval_data(
+        eval_data,
+        [
+            {
+                "conversation_group_id": "c1",
+                "turns": [
+                    {
+                        "turn_id": "t1",
+                        "query": "q1",
+                        "signals": {"exit_reason": _es("positive", "resolved")},
+                    }
+                ],
+            }
+        ],
+    )
+    # Scored 0.6; eval-time PASS at threshold 0.5.
+    _write_results(
+        results,
+        [
+            {
+                "conversation_group_id": "c1",
+                "turn_id": "t1",
+                "metric_identifier": "ragas:response_relevancy",
+                "result": "PASS",
+                "score": 0.6,
+                "threshold": 0.5,
+            }
+        ],
+    )
+    cfg.write_text("thresholds:\n  ragas:response_relevancy: 0.8\n", encoding="utf-8")
+
+    # At threshold 0.8 the score 0.6 re-derives to FAIL, which disagrees with the
+    # positive signal -> edge.
+    report = curate(str(results), str(eval_data), str(out), str(cfg))
+    assert report["bucket_turn_counts"]["edge"] == 1
+    assert report["bucket_turn_counts"]["positive"] == 0
 
 
 def test_conversation_level_metrics_are_not_turns(tmp_path: Path) -> None:
@@ -397,7 +418,7 @@ def test_effective_signals_are_persisted_on_emitted_turn(tmp_path: Path) -> None
                     {
                         "turn_id": "t1",
                         "query": "q1",
-                        "signals": {"exit_reason": _es("positive", 1.0, "resolved")},
+                        "signals": {"exit_reason": _es("positive", "resolved")},
                     }
                 ],
             }
@@ -410,7 +431,7 @@ def test_effective_signals_are_persisted_on_emitted_turn(tmp_path: Path) -> None
                 "conversation_group_id": "c1",
                 "turn_id": "t1",
                 "result": "FAIL",
-                "signals": {"exit_reason": _es("negative", 1.0, "escalated")},
+                "signals": {"exit_reason": _es("negative", "escalated")},
             }
         ],
     )
@@ -438,10 +459,71 @@ def test_input_only_eval_data_is_filled_from_results(tmp_path: Path) -> None:
                 "result": "PASS",
                 "query": "ignored",
                 "response": "r1",
-                "signals": {"exit_reason": _es("positive", 1.0, "resolved")},
+                "signals": {"exit_reason": _es("positive", "resolved")},
             }
         ],
     )
     curate(str(results), str(eval_data), str(out))
     turn = yaml.safe_load((out / "positive.yaml").read_text())[0]["turns"][0]
     assert (turn["query"], turn["response"]) == ("q1", "r1")
+
+
+def _conv_fail_row(conv_id: str = "c1") -> dict:
+    """A conversation-level FAIL result row."""
+    return {
+        "conversation_group_id": conv_id,
+        "turn_id": None,
+        "metric_identifier": "deepeval:conversation_completeness",
+        "result": "FAIL",
+    }
+
+
+def test_conversation_level_results_only_requires_eval_data(tmp_path: Path) -> None:
+    """Conversation-level rows without turns or --eval-data fail loudly."""
+    results, out = tmp_path / "r.json", tmp_path / "o"
+    _write_results(results, [_conv_fail_row()])
+    with pytest.raises(ValueError, match="pass --eval-data"):
+        curate(str(results), None, str(out), level="conversation")
+
+
+def test_conversation_level_emits_filled_content_and_effective_signals(
+    tmp_path: Path,
+) -> None:
+    """Emitted turns carry result responses and the signals that drove the label."""
+    eval_data, results, out = (tmp_path / n for n in ("e.yaml", "r.json", "o"))
+    _write_eval_data(
+        eval_data,
+        [
+            {
+                "conversation_group_id": "c1",
+                "turns": [
+                    {
+                        "turn_id": "t1",
+                        "query": "q1",
+                        "signals": {"user_feedback": _es("positive", "thumbs_up")},
+                    }
+                ],
+            }
+        ],
+    )
+    result_signal = {"user_feedback": _es("negative", "thumbs_down")}
+    _write_results(
+        results,
+        [
+            {
+                "conversation_group_id": "c1",
+                "turn_id": "t1",
+                "result": "PASS",
+                "query": "ignored",
+                "response": "r1",
+                "signals": result_signal,
+            },
+            _conv_fail_row(),
+        ],
+    )
+
+    report = curate(str(results), str(eval_data), str(out), level="conversation")
+    assert report["bucket_turn_counts"]["negative"] == 1
+    turn = yaml.safe_load((out / "negative.yaml").read_text())[0]["turns"][0]
+    assert (turn["query"], turn["response"]) == ("q1", "r1")
+    assert turn["signals"] == result_signal
