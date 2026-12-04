@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from deepeval.metrics.g_eval import Rubric
-from deepeval.test_case import LLMTestCaseParams
+from deepeval.test_case import SingleTurnParams
 from pytest_mock import MockerFixture
 
 from lightspeed_evaluation.core.metrics.geval import GEvalHandler
@@ -53,15 +53,15 @@ class TestGEvalHandler:
         assert handler.metric_manager == mock_metric_manager
 
     def test_convert_evaluation_params_field_names(self, handler: GEvalHandler) -> None:
-        """Test conversion of evaluation data field names to LLMTestCaseParams enum."""
+        """Test conversion of evaluation data field names to SingleTurnParams enum."""
         params = ["query", "response", "expected_response"]
         result = handler._convert_evaluation_params(params)
 
         assert result is not None
         assert len(result) == 3
-        assert LLMTestCaseParams.INPUT in result
-        assert LLMTestCaseParams.ACTUAL_OUTPUT in result
-        assert LLMTestCaseParams.EXPECTED_OUTPUT in result
+        assert SingleTurnParams.INPUT in result
+        assert SingleTurnParams.ACTUAL_OUTPUT in result
+        assert SingleTurnParams.EXPECTED_OUTPUT in result
 
     def test_convert_evaluation_params_with_contexts(
         self, handler: GEvalHandler
@@ -72,10 +72,10 @@ class TestGEvalHandler:
 
         assert result is not None
         assert len(result) == 4
-        assert LLMTestCaseParams.INPUT in result
-        assert LLMTestCaseParams.ACTUAL_OUTPUT in result
-        assert LLMTestCaseParams.CONTEXT in result
-        assert LLMTestCaseParams.RETRIEVAL_CONTEXT in result
+        assert SingleTurnParams.INPUT in result
+        assert SingleTurnParams.ACTUAL_OUTPUT in result
+        assert SingleTurnParams.CONTEXT in result
+        assert SingleTurnParams.RETRIEVAL_CONTEXT in result
 
     def test_convert_evaluation_params_enum_values_backward_compat(
         self, handler: GEvalHandler
@@ -86,9 +86,9 @@ class TestGEvalHandler:
 
         assert result is not None
         assert len(result) == 3
-        assert LLMTestCaseParams.INPUT in result
-        assert LLMTestCaseParams.ACTUAL_OUTPUT in result
-        assert LLMTestCaseParams.EXPECTED_OUTPUT in result
+        assert SingleTurnParams.INPUT in result
+        assert SingleTurnParams.ACTUAL_OUTPUT in result
+        assert SingleTurnParams.EXPECTED_OUTPUT in result
 
     def test_convert_evaluation_params_invalid_returns_none(
         self, handler: GEvalHandler
@@ -479,8 +479,8 @@ class TestGEvalHandler:
         # Verify GEval was called with default params
         call_kwargs = mock_geval_class.call_args[1]
         assert call_kwargs["evaluation_params"] == [
-            LLMTestCaseParams.INPUT,
-            LLMTestCaseParams.ACTUAL_OUTPUT,
+            SingleTurnParams.INPUT,
+            SingleTurnParams.ACTUAL_OUTPUT,
         ]
 
     def test_evaluate_conversation_success(

@@ -19,7 +19,7 @@ from typing import Any
 
 from deepeval.metrics import GEval
 from deepeval.metrics.g_eval import Rubric
-from deepeval.test_case import LLMTestCase, LLMTestCaseParams
+from deepeval.test_case import LLMTestCase, SingleTurnParams
 from pydantic import ValidationError
 
 from lightspeed_evaluation.core.llm.deepeval import DeepEvalLLMManager
@@ -148,11 +148,11 @@ class GEvalHandler:  # pylint: disable=R0903
 
     def _convert_evaluation_params(
         self, params: list[str]
-    ) -> list[LLMTestCaseParams] | None:
-        """Convert a list of string parameter names into `LLMTestCaseParams` enum values.
+    ) -> list[SingleTurnParams] | None:
+        """Convert a list of string parameter names into `SingleTurnParams` enum values.
 
         This helper maps evaluation data field names (query, response, expected_response)
-        to DeepEval's internal `LLMTestCaseParams` enum values (INPUT, ACTUAL_OUTPUT,
+        to DeepEval's internal `SingleTurnParams` enum values (INPUT, ACTUAL_OUTPUT,
         EXPECTED_OUTPUT). This allows the configuration to use field names that match
         the evaluation data structure, while internally using the names expected by
         DeepEval.
@@ -164,15 +164,15 @@ class GEvalHandler:  # pylint: disable=R0903
                 used in the evaluation data files.
 
         Returns:
-            List of LLMTestCaseParams enum values, or None if params are custom strings
+            List of SingleTurnParams enum values, or None if params are custom strings
         """
         # Mapping from evaluation data field names to DeepEval enum values
         field_name_mapping = {
-            "query": LLMTestCaseParams.INPUT,
-            "response": LLMTestCaseParams.ACTUAL_OUTPUT,
-            "expected_response": LLMTestCaseParams.EXPECTED_OUTPUT,
-            "contexts": LLMTestCaseParams.CONTEXT,
-            "retrieval_context": LLMTestCaseParams.RETRIEVAL_CONTEXT,
+            "query": SingleTurnParams.INPUT,
+            "response": SingleTurnParams.ACTUAL_OUTPUT,
+            "expected_response": SingleTurnParams.EXPECTED_OUTPUT,
+            "contexts": SingleTurnParams.CONTEXT,
+            "retrieval_context": SingleTurnParams.RETRIEVAL_CONTEXT,
         }
 
         # Return early if no parameters were supplied
@@ -180,7 +180,7 @@ class GEvalHandler:  # pylint: disable=R0903
             return None
 
         # Try to convert strings to enum values
-        converted: list[LLMTestCaseParams] = []
+        converted: list[SingleTurnParams] = []
 
         # Attempt to convert each string into a valid enum value
         for param in params:
@@ -191,13 +191,13 @@ class GEvalHandler:  # pylint: disable=R0903
                 # Fall back to trying to match as enum value directly
                 # (e.g., "INPUT", "ACTUAL_OUTPUT") for backward compatibility
                 try:
-                    enum_value = LLMTestCaseParams[param.upper().replace(" ", "_")]
+                    enum_value = SingleTurnParams[param.upper().replace(" ", "_")]
                     converted.append(enum_value)
                 except (KeyError, AttributeError):
                     # Not a valid enum - these are custom params, skip them
                     logger.debug(
                         "Skipping custom evaluation_param '%s' - "
-                        "not a valid field name or LLMTestCaseParams enum. "
+                        "not a valid field name or SingleTurnParams enum. "
                         "GEval will auto-detect required fields.",
                         param,
                     )
@@ -264,8 +264,8 @@ class GEvalHandler:  # pylint: disable=R0903
         if converted_params is None:
             if not evaluation_params:
                 metric_kwargs["evaluation_params"] = [
-                    LLMTestCaseParams.INPUT,
-                    LLMTestCaseParams.ACTUAL_OUTPUT,
+                    SingleTurnParams.INPUT,
+                    SingleTurnParams.ACTUAL_OUTPUT,
                 ]
             # else: leave unset so GEval can auto-detect from custom strings
         else:
@@ -400,8 +400,8 @@ class GEvalHandler:  # pylint: disable=R0903
         if converted_params is None:
             if not evaluation_params:
                 metric_kwargs["evaluation_params"] = [
-                    LLMTestCaseParams.INPUT,
-                    LLMTestCaseParams.ACTUAL_OUTPUT,
+                    SingleTurnParams.INPUT,
+                    SingleTurnParams.ACTUAL_OUTPUT,
                 ]
         else:
             metric_kwargs["evaluation_params"] = converted_params
