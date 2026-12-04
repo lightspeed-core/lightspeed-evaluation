@@ -430,6 +430,11 @@ class TestLLMPoolConfig:
         with pytest.raises(ConfigurationError, match="Keys not allowed"):
             LLMParametersConfig.model_validate({"provider": "openai"})
 
+        # Operational retry keys are reserved: they collide with the
+        # shared retry engine's zeroing of litellm retry layers.
+        with pytest.raises(ConfigurationError, match="Keys not allowed"):
+            LLMParametersConfig.model_validate({"max_retries": 2})
+
         # At defaults level
         with pytest.raises(ConfigurationError, match="Keys not allowed"):
             LLMDefaultsConfig(

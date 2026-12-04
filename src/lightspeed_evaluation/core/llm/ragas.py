@@ -1,15 +1,38 @@
 """Ragas LLM Manager - Ragas-specific LLM wrapper using llm_factory."""
 
 import logging
+from json import JSONDecodeError
 from typing import Any
 
 import litellm
+from pydantic import ValidationError
 from ragas.llms import llm_factory
+from tenacity import AsyncRetrying, retry_if_exception_type, stop_after_attempt
 
 from lightspeed_evaluation.core.llm.litellm_patch import setup_litellm_ssl
 from lightspeed_evaluation.core.llm.manager import LLMManager
+from lightspeed_evaluation.core.llm.retry import llm_retry
 
 logger = logging.getLogger(__name__)
+
+
+class _PerCallAsyncRetrying(AsyncRetrying):
+    """AsyncRetrying that iterates a fresh copy for every request.
+
+    Tenacity controllers are stateful; iterating one shared instance
+    from concurrent requests corrupts the retry state. Instructor
+    iterates the object passed as max_retries, so each iteration
+    receives its own copy of the configuration.
+    """
+
+    def __aiter__(self) -> Any:  # type: ignore[override]
+        """Yield a fresh controller copy for this iteration.
+
+        The parent's ``__aiter__`` must be invoked on the copy — calling
+        ``copy().__aiter__()`` would dispatch back into this override
+        and recurse.
+        """
+        return AsyncRetrying.__aiter__(self.copy())
 
 
 class RagasLLMManager:
@@ -53,13 +76,41 @@ class RagasLLMManager:
             )
 
         # Create LLM using ragas llm_factory with litellm provider
-        # MUST use acompletion (async) because ragas 0.4 metrics use async internally
+        # MUST use acompletion (async) because ragas 0.4 metrics use async internally.
+        #
+        # Retry semantics: the LLM retry policy (core/llm/retry.py — see its
+        # docstring for why it owns the attempt budget) wraps acompletion,
+        # whose litellm retry layers are zeroed per call. Ragas-specific
+        # wrinkle: llm_factory patches the client with Instructor, whose
+        # retry loop consumes the max_retries kwarg and would multiply the
+        # transport retry budget. Instructor is therefore given a
+        # validation-only retry: structured-output failures (malformed or
+        # schema-invalid judge JSON) are re-asked up to num_retries + 1
+        # times, while transport errors re-raise immediately so the LLM
+        # retry policy owns them and the original provider error surfaces
+        # (an integer max_retries would instead wrap exhaustions in
+        # InstructorRetryException). Tenacity controllers are stateful and
+        # Instructor iterates this one object for every request, so each
+        # iteration gets a fresh copy — a shared controller corrupts its
+        # state under concurrent requests.
+        num_retries = self.llm_params["num_retries"]
+        acompletion_with_retries = llm_retry(num_retries)(litellm.acompletion)
+
+        async def retry_configured_acompletion(**kwargs: Any) -> Any:
+            return await acompletion_with_retries(
+                num_retries=0, max_retries=0, **kwargs
+            )
+
         self.llm = llm_factory(
             provider="litellm",
-            client=litellm.acompletion,
+            client=retry_configured_acompletion,
             model=self.model_name,
             timeout=self.llm_params.get("timeout"),
-            num_retries=self.llm_params.get("num_retries"),
+            max_retries=_PerCallAsyncRetrying(
+                stop=stop_after_attempt(max(1, num_retries + 1)),
+                retry=retry_if_exception_type((ValidationError, JSONDecodeError)),
+                reraise=True,
+            ),
             **inference_kwargs,
         )
 
