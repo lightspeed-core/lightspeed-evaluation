@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 
 from lightspeed_evaluation.core.curate.splitter import _signal_label, curate
@@ -465,3 +466,64 @@ def test_input_only_eval_data_is_filled_from_results(tmp_path: Path) -> None:
     curate(str(results), str(eval_data), str(out))
     turn = yaml.safe_load((out / "positive.yaml").read_text())[0]["turns"][0]
     assert (turn["query"], turn["response"]) == ("q1", "r1")
+
+
+def _conv_fail_row(conv_id: str = "c1") -> dict:
+    """A conversation-level FAIL result row."""
+    return {
+        "conversation_group_id": conv_id,
+        "turn_id": None,
+        "metric_identifier": "deepeval:conversation_completeness",
+        "result": "FAIL",
+    }
+
+
+def test_conversation_level_results_only_requires_eval_data(tmp_path: Path) -> None:
+    """Conversation-level rows without turns or --eval-data fail loudly."""
+    results, out = tmp_path / "r.json", tmp_path / "o"
+    _write_results(results, [_conv_fail_row()])
+    with pytest.raises(ValueError, match="pass --eval-data"):
+        curate(str(results), None, str(out), level="conversation")
+
+
+def test_conversation_level_emits_filled_content_and_effective_signals(
+    tmp_path: Path,
+) -> None:
+    """Emitted turns carry result responses and the signals that drove the label."""
+    eval_data, results, out = (tmp_path / n for n in ("e.yaml", "r.json", "o"))
+    _write_eval_data(
+        eval_data,
+        [
+            {
+                "conversation_group_id": "c1",
+                "turns": [
+                    {
+                        "turn_id": "t1",
+                        "query": "q1",
+                        "signals": {"user_feedback": _es("positive", "thumbs_up")},
+                    }
+                ],
+            }
+        ],
+    )
+    result_signal = {"user_feedback": _es("negative", "thumbs_down")}
+    _write_results(
+        results,
+        [
+            {
+                "conversation_group_id": "c1",
+                "turn_id": "t1",
+                "result": "PASS",
+                "query": "ignored",
+                "response": "r1",
+                "signals": result_signal,
+            },
+            _conv_fail_row(),
+        ],
+    )
+
+    report = curate(str(results), str(eval_data), str(out), level="conversation")
+    assert report["bucket_turn_counts"]["negative"] == 1
+    turn = yaml.safe_load((out / "negative.yaml").read_text())[0]["turns"][0]
+    assert (turn["query"], turn["response"]) == ("q1", "r1")
+    assert turn["signals"] == result_signal

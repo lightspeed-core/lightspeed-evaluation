@@ -478,6 +478,22 @@ def _active_signals(signals: dict[str, Any]) -> dict[str, Any]:
     return {name: sig for name, sig in signals.items() if _is_active(sig)}
 
 
+def _with_result_content(
+    turn: dict[str, Any], entry: Optional[dict[str, Any]]
+) -> dict[str, Any]:
+    """Fill a turn's missing query/response from its result row; YAML content wins."""
+    if not entry:
+        return turn
+    return {
+        **turn,
+        **{
+            k: entry[k]
+            for k in ("query", "response")
+            if entry.get(k) and not turn.get(k)
+        },
+    }
+
+
 def _bucket_conversation(
     conv: dict[str, Any],
     results_map: dict[ResultKey, dict[str, Any]],
@@ -489,17 +505,7 @@ def _bucket_conversation(
     bucketed: dict[str, list[dict[str, Any]]] = {b: [] for b in BUCKETS}
     for turn in conv.get("turns", []):
         entry = results_map.get((conv_id, turn.get("turn_id")))
-        if entry:
-            # Input-only eval-data turns get the evaluated query/response from the
-            # result row; content already in the YAML wins.
-            turn = {
-                **turn,
-                **{
-                    k: entry[k]
-                    for k in ("query", "response")
-                    if entry.get(k) and not turn.get(k)
-                },
-            }
+        turn = _with_result_content(turn, entry)
         eval_result = eval_from_results(entry["statuses"]) if entry else None
         if eval_result is None:
             acc.skipped_turns += 1
@@ -537,15 +543,17 @@ def _bucket_conversation_level(
     if entry is None or eval_result is None:
         acc.skipped_turns += 1
         return
-    signals = _conversation_signals(
-        [
-            _resolve_signals(turn, results_map.get((conv_id, turn.get("turn_id"))))
-            for turn in conv.get("turns", [])
-        ]
-    )
+    # Resolve each turn once (result content + result-signal precedence) and emit
+    # those same copies, so the saved evidence matches what drove the label.
+    turns: list[dict[str, Any]] = []
+    for turn in conv.get("turns", []):
+        row = results_map.get((conv_id, turn.get("turn_id")))
+        turn = _with_result_content(turn, row)
+        turns.append({**turn, "signals": _resolve_signals(turn, row)})
+    signals = _conversation_signals([turn["signals"] for turn in turns])
     label = classify(eval_result, signals, overrides, entry["metrics"])
     acc.record_unit(label, eval_result, entry["metrics"], signals)
-    acc.add_conversation_unit(conv, label)
+    acc.add_conversation_unit({**conv, "turns": turns}, label)
 
 
 def _coverage(records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -612,6 +620,23 @@ def _build_report(
     }
 
 
+def _require_turn_rows(
+    conversations: list[dict[str, Any]], conv_results: dict[str, dict[str, Any]]
+) -> None:
+    """Fail when results-only input cannot rebuild conversations with verdicts.
+
+    Without ``--eval-data``, conversations are rebuilt from turn-level rows only,
+    so a conversation with only conversation-level rows would be silently dropped.
+    """
+    known = {c["conversation_group_id"] for c in conversations}
+    missing = set(conv_results) - known
+    if missing:
+        raise ValueError(
+            f"{len(missing)} conversation(s) have only conversation-level "
+            "results; pass --eval-data so their turns and signals can be loaded"
+        )
+
+
 def curate(
     results_path: str,
     eval_data_path: Optional[str] = None,
@@ -652,6 +677,8 @@ def curate(
     acc = _Accumulator()
     if level == "conversation":
         conv_results = _load_conversation_results(results_path, config.thresholds)
+        if not eval_data_path:
+            _require_turn_rows(conversations, conv_results)
         for conv in conversations:
             _bucket_conversation_level(
                 conv, results_map, conv_results, config.overrides, acc
