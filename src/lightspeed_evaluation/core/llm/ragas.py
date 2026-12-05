@@ -5,9 +5,11 @@ from typing import Any
 
 import litellm
 from ragas.llms import llm_factory
+from tenacity import AsyncRetrying, stop_after_attempt
 
 from lightspeed_evaluation.core.llm.litellm_patch import setup_litellm_ssl
 from lightspeed_evaluation.core.llm.manager import LLMManager
+from lightspeed_evaluation.core.retry import llm_policy
 
 logger = logging.getLogger(__name__)
 
@@ -53,13 +55,30 @@ class RagasLLMManager:
             )
 
         # Create LLM using ragas llm_factory with litellm provider
-        # MUST use acompletion (async) because ragas 0.4 metrics use async internally
+        # MUST use acompletion (async) because ragas 0.4 metrics use async internally.
+        #
+        # Retry semantics: the shared retry engine (core/retry.py — see its
+        # docstring for why it owns the attempt budget) wraps acompletion,
+        # whose litellm retry layers are zeroed per call. Ragas-specific
+        # wrinkle: llm_factory patches the client with Instructor, whose
+        # retry layer consumes the max_retries kwarg. A single-attempt
+        # AsyncRetrying with reraise=True disables Instructor's retries
+        # AND preserves the original provider error (an integer
+        # max_retries would wrap exhaustions in InstructorRetryException).
+        policy = llm_policy(self.llm_params["num_retries"])
+        acompletion_with_retries = policy.wrap(litellm.acompletion)
+
+        async def retry_configured_acompletion(**kwargs: Any) -> Any:
+            return await acompletion_with_retries(
+                num_retries=0, max_retries=0, **kwargs
+            )
+
         self.llm = llm_factory(
             provider="litellm",
-            client=litellm.acompletion,
+            client=retry_configured_acompletion,
             model=self.model_name,
             timeout=self.llm_params.get("timeout"),
-            num_retries=self.llm_params.get("num_retries"),
+            max_retries=AsyncRetrying(stop=stop_after_attempt(1), reraise=True),
             **inference_kwargs,
         )
 

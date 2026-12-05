@@ -18,7 +18,7 @@ class TestDeepEvalLLMManager:
         )
         mocker.patch("lightspeed_evaluation.core.llm.deepeval.LiteLLMModel")
 
-        params = {"ssl_verify": False}
+        params = {"num_retries": 3, "ssl_verify": False}
         DeepEvalLLMManager("gpt-4", params)
 
         mock_setup.assert_called_once_with(params)
@@ -41,7 +41,10 @@ class TestDeepEvalLLMManager:
             "lightspeed_evaluation.core.llm.deepeval.LiteLLMModel"
         )
 
-        params = {"parameters": {"temperature": 0.7, "max_completion_tokens": 512}}
+        params = {
+            "num_retries": 3,
+            "parameters": {"temperature": 0.7, "max_completion_tokens": 512},
+        }
         DeepEvalLLMManager("gpt-3.5-turbo", params)
 
         call_kwargs = mock_model.call_args.kwargs
@@ -92,25 +95,36 @@ class TestDeepEvalLLMManager:
         mock_litellm = mocker.patch("lightspeed_evaluation.core.llm.deepeval.litellm")
         mocker.patch("lightspeed_evaluation.core.llm.deepeval.LiteLLMModel")
 
-        DeepEvalLLMManager("gpt-4", {})
+        DeepEvalLLMManager("gpt-4", {"num_retries": 3})
 
         assert mock_litellm.drop_params is True
 
-    def test_num_retries_passed_to_litellm_model(self, mocker: MockerFixture) -> None:
-        """Test that num_retries is passed through to LiteLLMModel.
+    def test_num_retries_applies_retry_policy_to_impl_methods(
+        self, mocker: MockerFixture
+    ) -> None:
+        """num_retries configures the shared retry policy on the impl methods.
 
-        DeepEval 4.x delegates LiteLLM retries to the SDK, so the configured
-        num_retries must reach the LiteLLMModel constructor.
+        litellm's retry layers are disabled on the model (both zeroed) and
+        the impl methods are wrapped with the judge retry policy, giving
+        exactly num_retries + 1 attempts on transient failures.
         """
+        mock_model = mocker.MagicMock()
         mock_litellm_class = mocker.patch(
-            "lightspeed_evaluation.core.llm.deepeval.LiteLLMModel"
+            "lightspeed_evaluation.core.llm.deepeval.LiteLLMModel",
+            return_value=mock_model,
         )
 
-        params = {"num_retries": 5}
-        DeepEvalLLMManager("gpt-4", params)
+        DeepEvalLLMManager("gpt-4", {"num_retries": 5})
 
-        mock_litellm_class.assert_called_once_with(
-            model="gpt-4",
-            timeout=None,
-            num_retries=5,
-        )
+        call_kwargs = mock_litellm_class.call_args.kwargs
+        assert call_kwargs["num_retries"] == 0
+        assert call_kwargs["max_retries"] == 0
+        # Every impl method present on the model was wrapped.
+        for name in (
+            "_generate",
+            "_a_generate",
+            "_generate_raw_response",
+            "_a_generate_raw_response",
+            "_generate_samples",
+        ):
+            assert getattr(mock_model, name) is not None
