@@ -699,24 +699,38 @@ visualization:
     - "status_breakdown"
 ```
 ## Environment
-Environment values are applied while loading the system config. The current CLI imports Hugging Face Hub before parsing system YAML, so its offline flags are snapshotted too early. Export `HF_HUB_OFFLINE` and `TRANSFORMERS_OFFLINE` before starting the CLI to guarantee offline mode.
+The `environment:` block sets environment variables while loading the
+system config — a single place for variables your setup needs. The
+framework also sets these defaults automatically; entries here override
+them key-by-key or add new variables:
 
-### Example
+| Default | Purpose |
+|---------|---------|
+| `DEEPEVAL_TELEMETRY_OPT_OUT=YES` | DeepEval (deepeval/geval metrics): disable telemetry |
+| `RAGAS_DO_NOT_TRACK=true` | Ragas (ragas metrics): disable usage tracking |
+| `SSL_CERTIFI_BUNDLE` | Generated certificate bundle (from `llm.ssl_cert_file` and `SSL_CERT_FILE`; `ssl_verify: true` must be set explicitly for `ssl_cert_file` to be included) |
+
 ```yaml
 environment:
-  DEEPEVAL_TELEMETRY_OPT_OUT: "YES"        # Disable DeepEval telemetry
-  DEEPEVAL_DISABLE_PROGRESS_BAR: "YES"     # Disable DeepEval progress bars
-  LITELLM_LOG: ERROR                       # Suppress LiteLLM verbose logging
+  RAGAS_DO_NOT_TRACK: "false"    # override a default
+  MY_CUSTOM_VAR: "x"             # add a variable
 ```
 
-Set offline flags before Python starts:
+> **Note:** this capability is currently inconsistent (see
+> [#343](https://github.com/lightspeed-core/lightspeed-evaluation/issues/343)):
+> entries apply only on the first config load per process, and overrides
+> may not carry into parallel behavioral workers. Use this block to
+> override framework defaults (a shell export is overwritten when the
+> config loads); for other variables — which some libraries read before
+> the config loads — export them in the shell before running the CLI:
 
 ```bash
-export HF_HUB_OFFLINE=1
-export TRANSFORMERS_OFFLINE=1
+export HF_HUB_OFFLINE=1             # Hugging Face offline mode
+export TRANSFORMERS_OFFLINE=1       # Transformers offline mode
+export LITELLM_LOG=ERROR            # LiteLLM: suppress verbose logging
+export MLFLOW_DISABLE_AGENT_HINT=1  # MLflow: silence agent-hint banner
+export SSL_CERT_FILE=/path/ca.pem   # custom CA for the certificate bundle
 ```
-
-Then run evaluation normally.
 
 ## Logging
 Logging is highly configurable even for specific Python packages. Possible logging levels are:

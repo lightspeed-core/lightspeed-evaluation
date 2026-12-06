@@ -124,9 +124,6 @@ visualization:
     - "conversation_heatmap"
     - "status_breakdown"
 
-environment:
-  LITELLM_LOG: ERROR
-
 logging:
   source_level: INFO
   package_level: WARNING

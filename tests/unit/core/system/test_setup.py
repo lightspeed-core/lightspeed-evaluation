@@ -38,8 +38,6 @@ class TestSetupEnvironmentVariables:
 
         # Verify default values were set
         assert os.environ["DEEPEVAL_TELEMETRY_OPT_OUT"] == "YES"
-        assert os.environ["DEEPEVAL_DISABLE_PROGRESS_BAR"] == "YES"
-        assert os.environ["LITELLM_LOG"] == "ERROR"
         assert os.environ["RAGAS_DO_NOT_TRACK"] == "true"
         assert os.environ["SSL_CERTIFI_BUNDLE"] == "/path/to/certifi/cacert.pem"
         mock_where.assert_called_once()
@@ -72,7 +70,7 @@ class TestSetupEnvironmentVariables:
         self, mocker: MockerFixture
     ) -> None:
         """Test overriding default environment variables."""
-        config_data = {"environment": {"LITELLM_LOG": "DEBUG"}}
+        config_data = {"environment": {"RAGAS_DO_NOT_TRACK": "false"}}
 
         mocker.patch.dict(os.environ, {}, clear=True)
         mock_where = mocker.patch(
@@ -83,7 +81,7 @@ class TestSetupEnvironmentVariables:
         setup_environment_variables(config_data)
 
         # Verify override worked
-        assert os.environ["LITELLM_LOG"] == "DEBUG"
+        assert os.environ["RAGAS_DO_NOT_TRACK"] == "false"
         assert os.environ["SSL_CERTIFI_BUNDLE"] == "/path/to/certifi/cacert.pem"
 
     def test_setup_environment_variables_handles_key_error(
