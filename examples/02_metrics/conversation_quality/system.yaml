@@ -62,11 +62,6 @@ visualization:
   - score_distribution
   - status_breakdown
 
-environment:
-  DEEPEVAL_TELEMETRY_OPT_OUT: 'YES'
-  DEEPEVAL_DISABLE_PROGRESS_BAR: 'YES'
-  LITELLM_LOG: ERROR
-
 logging:
   source_level: INFO
   package_level: WARNING
