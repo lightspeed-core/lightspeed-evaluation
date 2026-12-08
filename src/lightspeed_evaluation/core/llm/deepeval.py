@@ -11,8 +11,8 @@ from typing import Any
 import litellm
 from deepeval.models import LiteLLMModel
 
-from lightspeed_evaluation.core.constants import DEFAULT_LLM_RETRIES
 from lightspeed_evaluation.core.llm.litellm_patch import setup_litellm_ssl
+from lightspeed_evaluation.core.llm.retry import llm_retry
 
 logger = logging.getLogger(__name__)
 
@@ -48,18 +48,45 @@ class DeepEvalLLMManager:
         # every litellm.completion() call
         # Note: Forbidden keys are rejected at LLMParametersConfig load time
 
+        # Zero litellm's retry layers so the shared retry engine owns the
+        # attempt budget (see core/retry.py for why litellm's own retry
+        # parameters cannot be used portably).
         self.llm_model = LiteLLMModel(
             model=self.model_name,
             timeout=self.llm_params.get("timeout"),
-            # DeepEval 4.x delegates LiteLLM retries to the SDK: passing
-            # num_retries configures litellm's retry count for transient
-            # failures (rate limits, timeouts, connection errors) on both
-            # sync and async paths.
-            num_retries=self.llm_params.get("num_retries", DEFAULT_LLM_RETRIES),
+            num_retries=0,
+            max_retries=0,
             **self.llm_params.get("parameters", {}),
         )
+        self._apply_retry_policy(self.llm_model, self.llm_params["num_retries"])
 
         logger.info("DeepEval LLM Manager: %s", self.model_name)
+
+    def _apply_retry_policy(self, model: LiteLLMModel, num_retries: int) -> None:
+        """Wrap the model's generation impls with the LLM retry policy.
+
+        DeepEval's gateway routes every generate call (sync, async,
+        raw-response, sampling) through these impl methods, so wrapping
+        them covers all paths.
+
+        DeepEval also has its own retry layer around these methods, but
+        it is currently disabled for LiteLLM upstream (no error policy
+        for the litellm provider slug), so only our policy retries. If
+        upstream ever enables that layer, retries would stack with ours
+        and the attempt counts asserted in tests/unit/core/llm/
+        test_retry.py would fail — that is the guard.
+        """
+        retry_decorator = llm_retry(num_retries)
+        for method_name in (
+            "_generate",
+            "_a_generate",
+            "_generate_raw_response",
+            "_a_generate_raw_response",
+            "_generate_samples",
+        ):
+            impl = getattr(model, method_name, None)
+            if impl is not None:
+                setattr(model, method_name, retry_decorator(impl))
 
     def setup_ssl_verify(self) -> None:
         """Setup SSL verification based on LLM parameters.
