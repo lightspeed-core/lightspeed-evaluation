@@ -203,35 +203,27 @@ the `signals` field to any turn yourself. Evaluation ignores it; the curator rea
 # a. Evaluate (turns carry signals, from ingest or set manually)
 lightspeed-eval --system-config <CONFIG.yaml> --eval-data eval_data.yaml --output-dir output
 
-# b. Curate: recommended run for arc signals like exit_reason
+# b. Curate: bucket turns or conversations based on signal/verdict agreement
 dataset-curator \
     --results output/evaluation_<timestamp>_summary.json \
     --eval-data eval_data.yaml \
     --output-dir output/curate \
-    --conversation-scope \
-    --drop-signal-turn
+    --level conversation
 ```
 
 Outputs under `--output-dir`: one YAML per bucket (reusable eval-data with the
-curate label embedded per turn) plus `curate_report.md` with bucket counts,
-the confidence/strength distribution, signal reach, and the turns flagged for human
-review (ranked by conflict magnitude). Optional overrides live in a separate
-`curate.yaml` passed with `--curate-config`.
+curate label embedded per turn/conversation) plus `curate_report.md` with bucket counts,
+signal coverage, signal/verdict agreement counts, and items flagged for human
+review (ranked by disagreement magnitude). Optional overrides (e.g., per-metric
+thresholds) live in a separate `curate.yaml` passed with `--curate-config`.
 
-The two scope flags (used above) control how signals apply across a conversation:
+The `--level` flag controls bucketing granularity:
 
-- **(default, neither flag)** — signals are scoped per turn; only the turn
-  carrying a signal is labelled.
-- **`--conversation-scope`** — a signal propagates back over the turns leading up
-  to it (the arc). Multiple signals split the conversation into segments: an
-  `escalated` on turn 3 then a `resolved` on turn 8 label turns 1–3 and 4–8
-  respectively; turns after the last signal stay `unconfirmed`.
-- **`--drop-signal-turn`** — also exclude each segment's signal-bearing turn from
-  the output (e.g. the trivial "yes, create it" → "case created" confirmation),
-  keeping only the substantive turns of each arc.
-
-The recommended run for arc-style signals is **both flags together** (as shown),
-which labels whole arcs and drops the low-value terminal turns.
+- **`--level turn`** (default) — each turn is bucketed independently based on
+  its evaluation verdict and signals. Per-turn metrics drive the verdict.
+- **`--level conversation`** — each conversation gets one bucket based on
+  conversation-level metric verdicts and an outcome signal (e.g., `exit_reason`),
+  reconciling agreement vs. disagreement across all conversation signals.
 
 ### Programmatic Usage (Library Mode)
 
