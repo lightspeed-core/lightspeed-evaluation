@@ -213,9 +213,10 @@ dataset-curator \
 
 Outputs under `--output-dir`: one YAML per bucket (reusable eval-data with the
 curate label embedded per turn/conversation) plus `curate_report.md` with bucket counts,
-signal coverage, signal/verdict agreement counts, and items flagged for human
-review (ranked by disagreement magnitude). Optional overrides (e.g., per-metric
-thresholds) live in a separate `curate.yaml` passed with `--curate-config`.
+signal coverage, review groups ordered by frequency with agreeing and disagreeing 
+signal counts. Optional overrides (e.g., per-metric thresholds) live in a separate 
+`curate.yaml` passed with `--curate-config`. Individual IDs for items needing human 
+review appear in the split YAMLs.
 
 The `--level` flag controls bucketing granularity:
 
