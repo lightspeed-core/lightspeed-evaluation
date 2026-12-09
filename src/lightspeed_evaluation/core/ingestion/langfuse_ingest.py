@@ -236,7 +236,75 @@ def fetch_api(client: Any, source: SourceConfig) -> list[dict[str, Any]]:
     for name in query.observation_names or [None]:
         for obs_type in _split_types(query.observation_types):
             _fetch_page(client, query, (name, obs_type), observations)
+    _backfill_session_ids(client, observations)
     return observations
+
+
+def _backfill_session_ids(client: Any, observations: list[dict[str, Any]]) -> None:
+    """Attach the trace-level ``sessionId`` to observations that lack it.
+
+    The observations endpoint does not return ``sessionId`` (it is a trace-level
+    field), so conversation grouping would otherwise fall back to ``traceId`` and
+    fragment multi-turn sessions. Fetch each trace once and backfill its session id.
+
+    Tries the trace.get() endpoint first (works on self-hosted Langfuse); falls back
+    to observations.get_many() if the endpoint is removed (Langfuse Cloud as of Nov 16).
+    """
+    missing: dict[str, list[dict[str, Any]]] = {}
+    for obs in observations:
+        if obs.get("sessionId") or obs.get("session_id"):
+            continue
+        trace_id = obs.get("traceId") or obs.get("trace_id")
+        if trace_id:
+            missing.setdefault(str(trace_id), []).append(obs)
+    if not missing:
+        return
+    logger.info("Backfilling sessionId for %d trace(s)", len(missing))
+    for trace_id, obs_list in missing.items():
+        session_id = _get_session_id_from_trace(client, trace_id)
+        if session_id:
+            for obs in obs_list:
+                obs["sessionId"] = session_id
+
+
+def _get_session_id_from_trace(client: Any, trace_id: str) -> Optional[str]:
+    """Get sessionId for a trace, with fallback from trace.get() to observations.get_many().
+
+    Tries the trace endpoint first; if it fails (e.g., endpoint removed on Langfuse Cloud)
+    or returns None, falls back to fetching observations for the trace and extracting
+    sessionId from them.
+    """
+    try:
+        trace = client.api.trace.get(trace_id)
+        session_id = getattr(trace, "session_id", None) or getattr(
+            trace, "sessionId", None
+        )
+        if session_id:
+            return session_id
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        logger.debug(
+            "trace.get() failed for %s, trying observations fallback: %s",
+            trace_id,
+            type(e).__name__,
+        )
+
+    try:
+        resp = client.api.observations.get_many(
+            trace_id=trace_id,
+            fields="core",
+            limit=1,
+        )
+        if resp.data:
+            obs = json.loads(resp.data[0].json(by_alias=True))
+            session_id = obs.get("session_id") or obs.get("sessionId")
+            if session_id:
+                return session_id
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        logger.warning(
+            "Could not fetch sessionId for trace %s via observations: %s", trace_id, e
+        )
+
+    return None
 
 
 def _read_file_rows(path: Path) -> list[dict[str, Any]]:
