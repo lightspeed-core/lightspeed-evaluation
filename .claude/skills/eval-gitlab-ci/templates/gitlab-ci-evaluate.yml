@@ -1,0 +1,100 @@
+# lightspeed-eval evaluation stage - DRAFT for human review.
+#
+# Every <PLACEHOLDER> must be replaced with a value discovered in the target
+# repo (see SKILL.md Step 2). Do not ship this file with placeholders intact.
+#
+# Prerequisites this template assumes, all verified before it is offered:
+#   - a curated eval dataset at <DATASET_PATH>
+#   - a system config at <SYSTEM_CONFIG_PATH> whose agents.<AGENT_NAME>.api_base
+#     is the literal string __EVAL_API_BASE__ (see the render step below)
+#   - a job <DEPLOY_PREVIEW_JOB> that provisions a per-MR endpoint and exports
+#     its URL as PREVIEW_URL via a dotenv artifact
+#   - CI variables: API_KEY (masked) for the preview endpoint, a judge-LLM
+#     credential, and GITLAB_EVAL_TOKEN (masked, 'api' scope) for the MR
+#     comment evaluate-mr posts by default in the Observe stage (see SKILL.md
+#     Step 7) - CI_JOB_TOKEN cannot post notes. Without it the job still runs
+#     and just skips the comment with a warning.
+
+variables:
+  # Pin a release tag. Never float main: the judge prompt and metric
+  # definitions change between releases, which moves scores on their own.
+  LS_EVAL_TAG: "v0.9.0"
+  # pass_rate is a percentage (0-100). quality_score, if used, is 0-1.
+  EVAL_MIN_PASS_RATE: "90"
+  EVAL_MAX_ERROR_RATE: "15"
+
+.evaluate-base:
+  extends:
+    - <BASE_JOB_TEMPLATE>
+  stage: <EVALUATE_STAGE>
+  tags: [<RUNNER_TAGS>]
+  # LLM evaluation is slow and bills per run. Cancel superseded pipelines and
+  # cap the blast radius of a hung endpoint.
+  interruptible: true
+  timeout: 30m
+  before_script:
+    # Two steps, both required. --no-deps installs the package alone; without
+    # the requirements file there is no litellm or ragas and the CLI dies on
+    # import. Pick the requirements variant matching the metrics actually
+    # configured in <SYSTEM_CONFIG_PATH>:
+    #   requirements.txt              - ragas / deepeval / custom metrics
+    #   requirements-nlp-metrics.txt  - + nlp metrics
+    #   requirements-all-extras.txt   - + all extras
+    - pip install --no-deps "git+https://github.com/lightspeed-core/lightspeed-evaluation.git@${LS_EVAL_TAG}"
+    - pip install -r "https://raw.githubusercontent.com/lightspeed-core/lightspeed-evaluation/${LS_EVAL_TAG}/requirements.txt"
+    # system.yaml is parsed with a plain yaml.safe_load - it does NOT expand
+    # environment variables. The endpoint must be substituted into a rendered
+    # copy before the CLI runs.
+    - test -n "${EVAL_API_BASE}" || { echo "EVAL_API_BASE is empty"; exit 1; }
+    - sed "s|__EVAL_API_BASE__|${EVAL_API_BASE}|g" <SYSTEM_CONFIG_PATH> > system.ci.yaml
+    - grep -q "__EVAL_API_BASE__" system.ci.yaml && { echo "substitution failed"; exit 1; } || true
+  artifacts:
+    reports:
+      junit: eval-report.xml
+    paths:
+      - ls-eval-out/
+      - eval-report.xml
+    when: always
+    expire_in: 7 days
+
+# Per-MR run: a fast tagged subset against this MR's own preview endpoint.
+evaluate-mr:
+  extends: .evaluate-base
+  needs:
+    - job: <DEPLOY_PREVIEW_JOB>
+      artifacts: true
+  variables:
+    EVAL_API_BASE: "${PREVIEW_URL}"
+  rules:
+    # Fork MRs do not receive protected or masked variables, so API_KEY and
+    # the judge credential would be empty and the job would fail confusingly.
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID != $CI_PROJECT_ID
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - <DATASET_PATH>
+        - <SYSTEM_CONFIG_PATH>
+        # "Always trigger" + confirmed "ask the owners" paths from the
+        # three-bucket classification in SKILL.md Step 5 - repo owners should
+        # review/edit this list before the draft MR is merged.
+        - <SOURCE_PATHS_THAT_AFFECT_AGENT_BEHAVIOR>
+      when: on_success
+    - when: never
+  script:
+    - lightspeed-eval --system-config system.ci.yaml --eval-data <DATASET_PATH> --output-dir ls-eval-out --tags <FAST_SUBSET_TAG>
+    - >
+      python3 scripts/ci/gate_eval_results.py ls-eval-out
+      --min-pass-rate "${EVAL_MIN_PASS_RATE}"
+      --max-error-rate "${EVAL_MAX_ERROR_RATE}"
+      --junit-out eval-report.xml
+      --post-mr-comment
+      --report-only
+  # Draft starts in the Observe stage (SKILL.md Step 7): --report-only means
+  # the gate always exits 0, so every MR gets a visible pass-rate/quality-score
+  # comment with no merge at risk. allow_failure here is belt-and-braces, not
+  # load-bearing, while --report-only is set.
+  #   Advise stage: drop --report-only above (the gate can now fail the job,
+  #   but allow_failure: true below still keeps it from blocking the merge).
+  #   Enforce stage: also flip allow_failure to false, once Advise-stage
+  #   breaches have earned trust against real MRs.
+  allow_failure: true
