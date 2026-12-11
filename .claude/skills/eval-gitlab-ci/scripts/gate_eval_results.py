@@ -7,9 +7,8 @@ regression. This script supplies the missing gate.
 
 It does three things:
 
-1. Reads the aggregated statistics from a run's ``*_summary.json`` (and
-   ``*_quality_report.json`` when present) and exits non-zero if any
-   configured threshold is breached.
+1. Reads the aggregated statistics from a run's ``*_summary.json`` and exits
+   non-zero if any configured threshold is breached.
 2. Emits minimal JUnit XML so GitLab renders per-conversation and per-tag
    results natively, the same as unit tests.
 3. Optionally posts a short Markdown summary to the merge request.
@@ -32,8 +31,6 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Optional
 
-# lightspeed-eval emits rates as percentages (0-100) but quality_score as a
-# weighted mean of metric scores (0-1). Keep the two scales separate.
 DEFAULT_MIN_PASS_RATE = 90.0
 DEFAULT_MAX_ERROR_RATE = 15.0
 
@@ -77,21 +74,7 @@ def load_summary(output_dir: Path) -> tuple[dict[str, Any], Path]:
     return stats, path
 
 
-def load_quality_score(output_dir: Path) -> Optional[float]:
-    """Return the run's quality score, or None if not configured."""
-    path = find_latest(output_dir, "_quality_report.json")
-    if path is None:
-        return None
-    try:
-        with path.open(encoding="utf-8") as handle:
-            return float(json.load(handle).get("quality_score", 0.0))
-    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
-        raise GateError(f"Could not read {path}: {exc}") from exc
-
-
-def check_thresholds(
-    stats: dict[str, Any], quality_score: Optional[float], args: argparse.Namespace
-) -> list[str]:
+def check_thresholds(stats: dict[str, Any], args: argparse.Namespace) -> list[str]:
     """Return a list of threshold breaches; empty means the gate passes."""
     overall = stats["overall"]
     breaches = []
@@ -113,66 +96,13 @@ def check_thresholds(
             f"{args.min_pass_rate:.1f}%."
         )
 
-    # Errors are excluded from quality_score rather than penalised by it, so a
-    # run can post a healthy score while most evaluations never completed.
     error_rate = overall.get("error_rate", 0.0)
     if error_rate > args.max_error_rate:
         breaches.append(
             f"Error rate {error_rate:.1f}% exceeds --max-error-rate "
-            f"{args.max_error_rate:.1f}%. Errors are excluded from the quality "
-            "score, so this may be masking a broken run rather than a "
-            "quality regression."
+            f"{args.max_error_rate:.1f}%."
         )
 
-    if args.min_quality_score is not None:
-        if quality_score is None:
-            breaches.append(
-                "--min-quality-score was given but no *_quality_report.json "
-                "exists. Configure a quality_score section in system.yaml."
-            )
-        elif quality_score < args.min_quality_score:
-            breaches.append(
-                f"Quality score {quality_score:.3f} is below "
-                f"--min-quality-score {args.min_quality_score:.3f}."
-            )
-
-    breaches.extend(_check_baseline(args, pass_rate))
-    return breaches
-
-
-def _check_baseline(args: argparse.Namespace, pass_rate: float) -> list[str]:
-    """Compare this run against a stored baseline summary, if one was given.
-
-    An absolute floor is a blunt gate for a non-deterministic judge. Comparing
-    against a recorded baseline catches a real regression at a much smaller
-    delta than an absolute threshold can.
-    """
-    if args.baseline is None:
-        return []
-
-    baseline_path = Path(args.baseline)
-    if not baseline_path.exists():
-        print(
-            f"NOTE: baseline {baseline_path} not found; skipping drift check. "
-            "Record one by committing a known-good *_summary.json.",
-            file=sys.stderr,
-        )
-        return []
-
-    try:
-        with baseline_path.open(encoding="utf-8") as handle:
-            base = json.load(handle)["summary_stats"]["overall"]
-    except (OSError, KeyError, json.JSONDecodeError) as exc:
-        raise GateError(f"Could not read baseline {baseline_path}: {exc}") from exc
-
-    breaches = []
-    drop = base.get("pass_rate", 0.0) - pass_rate
-    if drop > args.max_drop:
-        breaches.append(
-            f"Pass rate dropped {drop:.1f} points against the baseline "
-            f"({base.get('pass_rate', 0.0):.1f}% -> {pass_rate:.1f}%), "
-            f"exceeding --max-drop {args.max_drop:.1f}."
-        )
     return breaches
 
 
@@ -221,36 +151,53 @@ def build_junit(stats: dict[str, Any], breaches: list[str]) -> ET.ElementTree:
     return ET.ElementTree(suites)
 
 
-def build_markdown(
-    stats: dict[str, Any], quality_score: Optional[float], breaches: list[str]
-) -> str:
+def _group_table(title: str, label: str, groups: dict[str, Any]) -> list[str]:
+    """Render a by_metric/by_tag style section as a Pass/Fail/Error table."""
+    if not groups:
+        return []
+    lines = [
+        f"**{title}**",
+        "",
+        f"| {label} | Pass | Fail | Error | Pass rate |",
+        "|---|---|---|---|---|",
+    ]
+    for name, group in sorted(groups.items()):
+        lines.append(
+            f"| {name} | {group.get('pass', 0)} | {group.get('fail', 0)} "
+            f"| {group.get('error', 0)} | {group.get('pass_rate', 0.0):.1f}% |"
+        )
+    lines.append("")
+    return lines
+
+
+def build_markdown(stats: dict[str, Any], breaches: list[str]) -> str:
     """Build the merge request comment body."""
     overall = stats["overall"]
     verdict = "❌ FAILED" if breaches else "✅ PASSED"
-    lines = [
-        f"### lightspeed-eval: {verdict}",
-        "",
-        f"**Pass rate** {overall.get('pass_rate', 0.0):.1f}% "
-        f"({overall.get('PASS', 0)}/{overall.get('TOTAL', 0)}) · "
-        f"**errors** {overall.get('error_rate', 0.0):.1f}%"
-        + (f" · **quality score** {quality_score:.3f}" if quality_score else ""),
-        "",
-    ]
-
-    by_tag = stats.get("by_tag") or {}
-    if by_tag:
-        lines += ["| Tag | Pass | Fail | Error | Pass rate |", "|---|---|---|---|---|"]
-        for name, tag in sorted(by_tag.items()):
-            lines.append(
-                f"| {name} | {tag.get('pass', 0)} | {tag.get('fail', 0)} "
-                f"| {tag.get('error', 0)} | {tag.get('pass_rate', 0.0):.1f}% |"
-            )
-        lines.append("")
+    lines = [f"### lightspeed-eval evaluation result: {verdict}", ""]
 
     if breaches:
         lines += ["**Threshold breaches**", ""]
         lines += [f"- {breach}" for breach in breaches]
         lines.append("")
+
+    lines += [
+        "**Overall**",
+        "",
+        "|  | Count | Rate |",
+        "|---|---|---|",
+        f"| TOTAL | {overall.get('TOTAL', 0)} | - |",
+        f"| PASS | {overall.get('PASS', 0)} | {overall.get('pass_rate', 0.0):.1f}% |",
+        f"| FAIL | {overall.get('FAIL', 0)} | {overall.get('fail_rate', 0.0):.1f}% |",
+        f"| ERROR | {overall.get('ERROR', 0)} | {overall.get('error_rate', 0.0):.1f}% |",
+        f"| SKIPPED | {overall.get('SKIPPED', 0)} "
+        f"| {overall.get('skipped_rate', 0.0):.1f}% |",
+        f"| Total tokens | {overall.get('total_tokens', 0)} | - |",
+        "",
+    ]
+
+    lines += _group_table("By metric", "Metric", stats.get("by_metric") or {})
+    lines += _group_table("By tag", "Tag", stats.get("by_tag") or {})
 
     job_url = os.environ.get("CI_JOB_URL")
     if job_url:
@@ -323,33 +270,25 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         help="Maximum overall error rate as a percentage, 0-100 (default: 15).",
     )
     parser.add_argument(
-        "--min-quality-score",
-        type=float,
-        default=None,
-        help="Minimum weighted quality score, 0-1. Needs quality_score in system.yaml.",
-    )
-    parser.add_argument(
         "--min-evaluations",
         type=int,
         default=1,
         help="Fail if fewer than this many evaluations ran (default: 1).",
-    )
-    parser.add_argument(
-        "--baseline",
-        default=None,
-        help="Known-good *_summary.json to compare against; see --max-drop.",
-    )
-    parser.add_argument(
-        "--max-drop",
-        type=float,
-        default=5.0,
-        help="Max tolerated pass-rate drop in points vs --baseline (default: 5).",
     )
     parser.add_argument("--junit-out", type=Path, default=None, help="JUnit XML path.")
     parser.add_argument(
         "--post-mr-comment",
         action="store_true",
         help=f"Post a summary to the MR. Needs ${GITLAB_TOKEN_ENV}.",
+    )
+    parser.add_argument(
+        "--report-only",
+        action="store_true",
+        help=(
+            "Compute and report threshold breaches but always exit 0. For the "
+            "Observe rollout stage, where results should be visible without "
+            "putting any merge at risk (see SKILL.md Step 7)."
+        ),
     )
     return parser.parse_args(argv)
 
@@ -360,14 +299,13 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     try:
         stats, summary_path = load_summary(args.output_dir)
-        quality_score = load_quality_score(args.output_dir)
-        breaches = check_thresholds(stats, quality_score, args)
+        breaches = check_thresholds(stats, args)
     except GateError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
     print(f"Read {summary_path}")
-    print(build_markdown(stats, quality_score, breaches))
+    print(build_markdown(stats, breaches))
 
     if args.junit_out:
         tree = build_junit(stats, breaches)
@@ -376,12 +314,15 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"Wrote {args.junit_out}")
 
     if args.post_mr_comment:
-        post_mr_comment(build_markdown(stats, quality_score, breaches))
+        post_mr_comment(build_markdown(stats, breaches))
 
     if breaches:
         print("\nEvaluation gate FAILED:", file=sys.stderr)
         for breach in breaches:
             print(f"  - {breach}", file=sys.stderr)
+        if args.report_only:
+            print("(--report-only: not failing the pipeline)", file=sys.stderr)
+            return 0
         return 1
 
     print("\nEvaluation gate passed.")

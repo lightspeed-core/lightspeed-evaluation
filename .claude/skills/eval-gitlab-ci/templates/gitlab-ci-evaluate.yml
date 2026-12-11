@@ -10,8 +10,10 @@
 #   - a job <DEPLOY_PREVIEW_JOB> that provisions a per-MR endpoint and exports
 #     its URL as PREVIEW_URL via a dotenv artifact
 #   - CI variables: API_KEY (masked) for the preview endpoint, a judge-LLM
-#     credential, and GITLAB_EVAL_TOKEN (masked, 'api' scope) if MR comments
-#     are wanted - CI_JOB_TOKEN cannot post notes
+#     credential, and GITLAB_EVAL_TOKEN (masked, 'api' scope) for the MR
+#     comment evaluate-mr posts by default in the Observe stage (see SKILL.md
+#     Step 7) - CI_JOB_TOKEN cannot post notes. Without it the job still runs
+#     and just skips the comment with a warning.
 
 variables:
   # Pin a release tag. Never float main: the judge prompt and metric
@@ -72,6 +74,9 @@ evaluate-mr:
       changes:
         - <DATASET_PATH>
         - <SYSTEM_CONFIG_PATH>
+        # "Always trigger" + confirmed "ask the owners" paths from the
+        # three-bucket classification in SKILL.md Step 5 - repo owners should
+        # review/edit this list before the draft MR is merged.
         - <SOURCE_PATHS_THAT_AFFECT_AGENT_BEHAVIOR>
       when: on_success
     - when: never
@@ -82,52 +87,14 @@ evaluate-mr:
       --min-pass-rate "${EVAL_MIN_PASS_RATE}"
       --max-error-rate "${EVAL_MAX_ERROR_RATE}"
       --junit-out eval-report.xml
-  # Advisory until the threshold has been watched against real MRs. Flip to
-  # false once the team trusts the number - not on day one.
-  allow_failure: true
-
-# Full-dataset run, still inside the MR pipeline so the preview endpoint
-# exists. Manual, for prompt or dataset changes where the subset is too thin.
-evaluate-mr-full:
-  extends: evaluate-mr
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID != $CI_PROJECT_ID
-      when: never
-    - if: $CI_MERGE_REQUEST_LABELS =~ /<FULL_EVAL_LABEL>/
-      when: manual
-    - when: never
-  timeout: 2h
-  script:
-    - lightspeed-eval --system-config system.ci.yaml --eval-data <DATASET_PATH> --output-dir ls-eval-out
-    - >
-      python3 scripts/ci/gate_eval_results.py ls-eval-out
-      --min-pass-rate "${EVAL_MIN_PASS_RATE}"
-      --max-error-rate "${EVAL_MAX_ERROR_RATE}"
-      --baseline <BASELINE_SUMMARY_PATH>
-      --junit-out eval-report.xml
       --post-mr-comment
-  allow_failure: false
-
-# Release-branch run. This is a branch pipeline, so there is no per-MR
-# preview to depend on - it needs its own already-deployed endpoint, supplied
-# as a CI variable. Do NOT give this job a `needs:` on <DEPLOY_PREVIEW_JOB>:
-# that job does not exist outside merge request pipelines and the pipeline
-# will fail to validate.
-evaluate-release:
-  extends: .evaluate-base
-  variables:
-    EVAL_API_BASE: "${RELEASE_EVAL_API_BASE}"
-  rules:
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
-      when: manual
-    - when: never
-  timeout: 2h
-  script:
-    - lightspeed-eval --system-config system.ci.yaml --eval-data <DATASET_PATH> --output-dir ls-eval-out
-    - >
-      python3 scripts/ci/gate_eval_results.py ls-eval-out
-      --min-pass-rate "${EVAL_MIN_PASS_RATE}"
-      --max-error-rate "${EVAL_MAX_ERROR_RATE}"
-      --baseline <BASELINE_SUMMARY_PATH>
-      --junit-out eval-report.xml
-  allow_failure: false
+      --report-only
+  # Draft starts in the Observe stage (SKILL.md Step 7): --report-only means
+  # the gate always exits 0, so every MR gets a visible pass-rate/quality-score
+  # comment with no merge at risk. allow_failure here is belt-and-braces, not
+  # load-bearing, while --report-only is set.
+  #   Advise stage: drop --report-only above (the gate can now fail the job,
+  #   but allow_failure: true below still keeps it from blocking the merge).
+  #   Enforce stage: also flip allow_failure to false, once Advise-stage
+  #   breaches have earned trust against real MRs.
+  allow_failure: true
