@@ -44,6 +44,9 @@ The development requires at least [Python 3.11](https://docs.python.org/3/whatsn
 1. `pip install --user uv`
 1. `uv --version` -- should return no error
 
+**uv version:** use uv 0.13 or newer so regenerated lock files are
+consistent with the ones in the repository.
+
 ### Installed Hooks
 
 | Hook | What it runs | When |
