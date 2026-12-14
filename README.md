@@ -139,7 +139,7 @@ lightspeed-eval --system-config <CONFIG.yaml> --eval-data <EVAL_DATA.yaml> --con
 # Filter by either (OR logic)
 lightspeed-eval --system-config <CONFIG.yaml> --eval-data <EVAL_DATA.yaml> --tags basic --conv-ids special
 
-# Clear and rebuild caches
+# Clear and rebuild caches (applies when caching is enabled via core.cache_enabled)
 lightspeed-eval --system-config <CONFIG.yaml> --eval-data <EVAL_DATA.yaml> --cache-warmup
 ```
 
@@ -770,7 +770,7 @@ make test            # Or: uv run pytest tests --cov=src
 | Issue | Solution |
 |-------|----------|
 | Parsing error with context-related metrics (e.g., `faithfulness`) | Increase `max_completion_tokens` in system.yaml to a higher value (e.g., 2048 or higher - depends on number of the context & size) |
-| Expected changes not reflected in results | Clear caches with `--cache-warmup` flag, or set `cache_enabled: false` in config, or manually delete `.caches/` folders |
+| Expected changes not reflected in results (when caching is enabled) | Clear caches with the `--cache-warmup` flag, or manually delete `.caches/` folders |
 
 **For comprehensive troubleshooting, see [Evaluation Guide - Troubleshooting](docs/EVALUATION_GUIDE.md#14-troubleshooting)**
 

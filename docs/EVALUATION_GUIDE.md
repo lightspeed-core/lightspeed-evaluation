@@ -1831,9 +1831,9 @@ llm:
 
 2. Enable caching
 ```yaml
-llm:
+core:
   cache_enabled: true
-  cache_dir: ".caches/llm_cache"
+  cache_base_dir: ".caches"
 ```
 
 3. Subset testing during development
@@ -1963,7 +1963,7 @@ core:
 
 2. **Enable caching**
 ```yaml
-llm:
+core:
   cache_enabled: true
 ```
 

@@ -8,8 +8,10 @@ The system configuration is driven by YAML file. The default config file is [con
 | max_threads    | `50` | Maximum number of threads, set to null for Python default. 50 is OK on a typical laptop. Check your Judge-LLM service for max requests per minute |
 | fail_on_invalid_data | `true` | If `false` don't fail on invalid conversations (like missing `context` field for some metrics) |
 | skip_on_failure | `false` | If `true`, skip remaining turns and conversation metrics when a turn evaluation fails (FAIL or ERROR). Can be overridden per conversation in the input data yaml file. |
-| cache_enabled | `true` | Global caching toggle for embeddings, agent API, and LLM judge queries. (_Component-level cache settings are deprecated._) |
+| cache_enabled | `false` | Global caching toggle for embeddings, agent API, and LLM judge queries. Set to `true` to reuse cached responses across runs. (_Component-level cache settings are deprecated._) |
 | cache_base_dir | `".caches"` | Base directory for all evaluation caches (embeddings, agent, LLM judge). Component-specific subdirectories are appended automatically (`/llm` for LLM-as-a-judge and `/agent` for agent API calls). |
+
+**Note:** Cached responses are stored on disk. If you enable caching, prefer using a cache directory that is not shared with other users.
 
 ### Example
 ```yaml
@@ -17,7 +19,7 @@ core:
   max_threads: 50
   fail_on_invalid_data: true
   skip_on_failure: false      # Set to true to stop evaluation on first failure
-  cache_enabled: true         # Global cache toggle (affects all components)
+  cache_enabled: false        # Global cache toggle (affects all components)
   cache_base_dir: ".caches"   # Base cache directory
 ```
 

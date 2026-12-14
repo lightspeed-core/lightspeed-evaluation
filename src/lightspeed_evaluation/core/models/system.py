@@ -133,8 +133,11 @@ class CoreConfig(BaseModel):
         description="Skip remaining turns in conversation when a turn evaluation fails",
     )
     cache_enabled: bool = Field(
-        default=True,
-        description="Global caching toggle for embeddings, API, and LLM as a judge queries",
+        default=False,
+        description=(
+            "Global caching toggle for embeddings, API, and LLM as a judge queries. "
+            "Disabled by default; enable to reuse cached responses across runs"
+        ),
     )
     cache_base_dir: str = Field(
         default=DEFAULT_CACHE_BASE_DIR,

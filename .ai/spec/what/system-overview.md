@@ -50,7 +50,7 @@ Lightspeed Evaluation Framework is a CLI and programmatic tool for evaluating LL
 | Field/Flag | Type | Default | Description |
 |---|---|---|---|
 | `core.max_threads` | int | None (auto-scales to min(32, cpu_count+4)) | Thread pool size for concurrent conversation evaluation |
-| `core.cache_enabled` | bool | true | Global cache toggle (AND-ed with component-level toggles) |
+| `core.cache_enabled` | bool | false | Global cache toggle (AND-ed with component-level toggles) |
 | `core.cache_base_dir` | string | .caches | Base directory for all cache storage |
 | `core.skip_on_failure` | bool | false | Skip remaining turns and conversation metrics on first FAIL or ERROR |
 | `core.fail_on_invalid_data` | bool | true | Fail evaluation on invalid data (vs. skip with warning) |
