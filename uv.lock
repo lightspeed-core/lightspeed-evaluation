@@ -11,7 +11,7 @@ resolution-markers = [
 ]
 
 [options]
-# exclude-newer = "2026-11-26T10:21:54Z"
+# exclude-newer = "2026-12-07T09:37:05Z"
 
 [[package]]
 name = "absl-py"
@@ -881,7 +881,7 @@ wheels = [
 
 [[package]]
 name = "fastapi"
-version = "0.165.0"
+version = "0.165.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
@@ -892,9 +892,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/27/f9/e7820ef181026fea100bde02d811445bf8e883362d7092b6928767147056/fastapi-0.165.0.tar.gz", hash = "sha256:dd94d4128319c1e1d50535ab023ab698f850a4d2822f0e181747b46f4ff3c0ab", size = 557984, upload-time = "2026-11-18T19:15:37.076Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a4/c9/de721ad29209ed50c8a364d119462c02ff49e53c9116f31586f2b8443766/fastapi-0.165.2.tar.gz", hash = "sha256:ffafd88c235d7b710f37f4192ad1cb66ec893ca58dc4af7df7d40914ea703f16", size = 558982, upload-time = "2026-12-05T12:53:15.935Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c4/c1/3b74c030262a1b38b1fee180f80b4007bbc11c9ac12028cb18c7bcecaec9/fastapi-0.165.0-py3-none-any.whl", hash = "sha256:896f48462042bb4f162147eb8fac7e858753dc1f486765709baf105d70e4fc5b", size = 159475, upload-time = "2026-11-18T19:15:35.345Z" },
+    { url = "https://files.pythonhosted.org/packages/47/8b/384714796410f3b953ecd5487ba70d0df8ee5dd9021dd9165e598f962e16/fastapi-0.165.2-py3-none-any.whl", hash = "sha256:152bb705f68001b485d84082cd542b33629515ec6c17038e4bc868581de8a8c1", size = 160295, upload-time = "2026-12-05T12:53:14.663Z" },
 ]
 
 [[package]]
@@ -1967,6 +1967,7 @@ dependencies = [
     { name = "datasets" },
     { name = "deepeval" },
     { name = "diskcache" },
+    { name = "fastapi" },
     { name = "filelock" },
     { name = "httpx" },
     { name = "instructor" },
@@ -1977,6 +1978,7 @@ dependencies = [
     { name = "litellm" },
     { name = "matplotlib" },
     { name = "numpy" },
+    { name = "orjson" },
     { name = "pandas" },
     { name = "pillow" },
     { name = "pydantic" },
@@ -2030,6 +2032,7 @@ requires-dist = [
     { name = "datasets", specifier = "==5.0.1" },
     { name = "deepeval", specifier = ">=4.3.0,<=4.3.6" },
     { name = "diskcache", specifier = "==5.6.3" },
+    { name = "fastapi", specifier = ">=0.165.0,<=0.165.2" },
     { name = "filelock", specifier = ">=4.2.1" },
     { name = "httpx", specifier = ">=0.28.0,<=0.28.1" },
     { name = "instructor", specifier = "<1.15.0" },
@@ -2042,6 +2045,7 @@ requires-dist = [
     { name = "matplotlib", specifier = ">=3.5.0,<=3.10.6" },
     { name = "mlflow", marker = "extra == 'mlflow'", specifier = "==3.18.0" },
     { name = "numpy", specifier = ">=1.23.0,<=2.3.2" },
+    { name = "orjson", specifier = "==3.13.0" },
     { name = "pandas", specifier = ">=2.2.0,<=2.3.2" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "protobuf", marker = "extra == 'mlflow'", specifier = ">=5.0.0,<6.0.0" },

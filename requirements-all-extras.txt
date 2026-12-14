@@ -134,8 +134,10 @@ docstring-parser==0.18.0
     # via instructor
 execnet==2.1.2
     # via pytest-xdist
-fastapi==0.165.0
-    # via mlflow-skinny
+fastapi==0.165.2
+    # via
+    #   lightspeed-evaluation
+    #   mlflow-skinny
 fastuuid==0.14.0
     # via litellm
 filelock==4.3.1
@@ -479,6 +481,7 @@ orjson==3.13.0
     # via
     #   langgraph-sdk
     #   langsmith
+    #   lightspeed-evaluation
 ormsgpack==1.13.1
     # via langgraph-checkpoint
 packaging==26.4
