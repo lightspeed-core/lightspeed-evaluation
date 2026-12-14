@@ -584,21 +584,33 @@ class TestSystemConfigGlobalCache:
     """Test global cache configuration and setup."""
 
     def test_global_default_cache_setup_legacy_llm_support(self) -> None:
-        """Test default cache setup with legacy LLM configuration."""
+        """Test default cache setup with legacy LLM configuration (caching off by default)."""
         config = SystemConfig()
 
         # Test global core config
-        assert config.core.cache_enabled is True
+        assert config.core.cache_enabled is False
         assert config.core.cache_base_dir == ".caches"
 
         # Verify global cache setup propagates to component defaults
-        assert config.llm.cache_enabled is True
+        assert config.llm.cache_enabled is False
         assert config.llm.cache_dir == ".caches/llm"
 
-        assert config.embedding.cache_enabled is True
+        assert config.embedding.cache_enabled is False
 
-        assert config.api.cache_enabled is True
+        assert config.api.cache_enabled is False
         assert config.api.cache_dir == ".caches/agent"
+
+    def test_global_cache_opt_in_restores_caching(self) -> None:
+        """Test that enabling core.cache_enabled restores caching for all components."""
+        core = CoreConfig(cache_enabled=True)
+        config = SystemConfig(core=core)
+
+        assert config.core.cache_enabled is True
+
+        # Component-level defaults are still enabled, so caching is on
+        assert config.llm.cache_enabled is True
+        assert config.embedding.cache_enabled is True
+        assert config.api.cache_enabled is True
 
     def test_global_cache_setup_legacy_llm_support_override(self) -> None:
         """Test cache setup with custom legacy LLM config overrides."""
@@ -606,16 +618,16 @@ class TestSystemConfigGlobalCache:
         config = SystemConfig(llm=llm_config)
 
         # Test global core config
-        assert config.core.cache_enabled is True
+        assert config.core.cache_enabled is False
         assert config.core.cache_base_dir == ".caches"
 
         # Verify global cache setup propagates to component defaults
         assert config.llm.cache_enabled is False
         assert config.llm.cache_dir == ".caches/llm_test_cache"
 
-        assert config.embedding.cache_enabled is True
+        assert config.embedding.cache_enabled is False
 
-        assert config.api.cache_enabled is True
+        assert config.api.cache_enabled is False
         assert config.api.cache_dir == ".caches/agent"
 
     def test_global_default_cache_setup_with_judge_panel(self) -> None:
@@ -634,20 +646,20 @@ class TestSystemConfigGlobalCache:
         config = SystemConfig(llm_pool=pool, judge_panel=panel)
 
         # Test global core config
-        assert config.core.cache_enabled is True
+        assert config.core.cache_enabled is False
         assert config.core.cache_base_dir == ".caches"
 
         # Verify global cache setup propagates to component defaults
         assert config.llm_pool is not None
-        assert config.llm_pool.defaults.cache_enabled is True
+        assert config.llm_pool.defaults.cache_enabled is False
         assert config.llm_pool.defaults.cache_dir == ".caches/llm"
         # LLM is overridden by llm_pool.defaults
-        assert config.llm.cache_enabled is True
+        assert config.llm.cache_enabled is False
         assert config.llm.cache_dir == ".caches/llm"
 
-        assert config.embedding.cache_enabled is True
+        assert config.embedding.cache_enabled is False
 
-        assert config.api.cache_enabled is True
+        assert config.api.cache_enabled is False
         assert config.api.cache_dir == ".caches/agent"
 
     def test_global_cache_setup_pool_without_panel(self) -> None:
@@ -658,7 +670,7 @@ class TestSystemConfigGlobalCache:
         config = SystemConfig(llm_pool=pool)
 
         assert config.llm_pool is not None
-        assert config.llm_pool.defaults.cache_enabled is True
+        assert config.llm_pool.defaults.cache_enabled is False
         assert config.llm_pool.defaults.cache_dir == ".caches/llm"
         # Should not raise
         resolved = config.get_llm_config("gpt-4o-mini")
@@ -717,7 +729,11 @@ class TestSystemConfigGlobalCache:
         api = APIConfig(cache_enabled=False, cache_dir=".caches/api_test")
 
         config = SystemConfig(
-            llm_pool=pool, judge_panel=panel, embedding=embedding, api=api
+            core=CoreConfig(cache_enabled=True),
+            llm_pool=pool,
+            judge_panel=panel,
+            embedding=embedding,
+            api=api,
         )
 
         # Test global core config

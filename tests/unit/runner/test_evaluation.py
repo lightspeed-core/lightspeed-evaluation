@@ -18,6 +18,7 @@ from lightspeed_evaluation.core.models.llm import (
 )
 from lightspeed_evaluation.core.models.system import (
     APIConfig,
+    CoreConfig,
     SystemConfig,
 )
 from lightspeed_evaluation.core.system.exceptions import (
@@ -137,6 +138,7 @@ def _system_config_all_caches_under_tmp(tmp_path: Path) -> SystemConfig:
     (api_dir / "api.db").write_text("x")
 
     return SystemConfig(
+        core=CoreConfig(cache_enabled=True),
         llm=LLMConfig(cache_enabled=True),
         llm_pool=LLMPoolConfig(
             defaults=LLMDefaultsConfig(
