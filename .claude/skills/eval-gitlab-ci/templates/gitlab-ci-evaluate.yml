@@ -6,7 +6,10 @@
 # Prerequisites this template assumes, all verified before it is offered:
 #   - a curated eval dataset at <DATASET_PATH>
 #   - a system config at <SYSTEM_CONFIG_PATH> whose agents.<AGENT_NAME>.api_base
-#     is the literal string __EVAL_API_BASE__ (see the render step below)
+#     (and any other agent's api_base, plus agents.default.agent_config.api_base)
+#     is the literal string __EVAL_API_BASE__, whose agents.enabled is not
+#     explicitly false, and whose agents.default.agent names one of those
+#     agents (see the render step below)
 #   - a job <DEPLOY_PREVIEW_JOB> that provisions a per-MR endpoint and exports
 #     its URL as PREVIEW_URL via a dotenv artifact
 #   - CI variables: API_KEY (masked) for the preview endpoint, a judge-LLM
@@ -19,9 +22,22 @@ variables:
   # Pin a release tag. Never float main: the judge prompt and metric
   # definitions change between releases, which moves scores on their own.
   LS_EVAL_TAG: "v0.9.0"
-  # pass_rate is a percentage (0-100). quality_score, if used, is 0-1.
-  EVAL_MIN_PASS_RATE: "90"
-  EVAL_MAX_ERROR_RATE: "15"
+  # pass_rate and error_rate are both percentages (0-100) computed against the
+  # same TOTAL, so they are mathematically coupled: pass_rate can only reach
+  # 100 - error_rate when there are no failures. Keep
+  # EVAL_MIN_PASS_RATE + EVAL_MAX_ERROR_RATE comfortably under 100, or a run
+  # inside the allowed error band can still be unable to clear the pass floor.
+  EVAL_MIN_PASS_RATE: "85"
+  EVAL_MAX_ERROR_RATE: "10"
+  # Filled in once from Step 1/2's discovery. Kept as CI variables and read
+  # via os.environ/${...} below rather than interpolated directly into the
+  # render step's Python source or the eval command - a value containing a
+  # quote or shell metacharacter stays inert data instead of breaking the
+  # generated script.
+  SYSTEM_CONFIG_PATH: "<SYSTEM_CONFIG_PATH>"
+  AGENT_NAME: "<AGENT_NAME>"
+  DATASET_PATH: "<DATASET_PATH>"
+  FAST_SUBSET_TAG: "<FAST_SUBSET_TAG>"
 
 .evaluate-base:
   extends:
@@ -40,14 +56,177 @@ variables:
     #   requirements.txt              - ragas / deepeval / custom metrics
     #   requirements-nlp-metrics.txt  - + nlp metrics
     #   requirements-all-extras.txt   - + all extras
+    # Both installs hit github.com / raw.githubusercontent.com at job time -
+    # if this repo's runners sit behind a proxy or an internal package
+    # mirror with no general internet egress, mirror the pinned tag
+    # internally and point these two lines at that mirror instead.
     - pip install --no-deps "git+https://github.com/lightspeed-core/lightspeed-evaluation.git@${LS_EVAL_TAG}"
     - pip install -r "https://raw.githubusercontent.com/lightspeed-core/lightspeed-evaluation/${LS_EVAL_TAG}/requirements.txt"
     # system.yaml is parsed with a plain yaml.safe_load - it does NOT expand
     # environment variables. The endpoint must be substituted into a rendered
-    # copy before the CLI runs.
-    - test -n "${EVAL_API_BASE}" || { echo "EVAL_API_BASE is empty"; exit 1; }
-    - sed "s|__EVAL_API_BASE__|${EVAL_API_BASE}|g" <SYSTEM_CONFIG_PATH> > system.ci.yaml
-    - grep -q "__EVAL_API_BASE__" system.ci.yaml && { echo "substitution failed"; exit 1; } || true
+    # copy before the CLI runs. PREVIEW_URL is read directly here (not via an
+    # intermediate job-level `variables:` entry) because dotenv variables from
+    # a `needs:` job are only guaranteed to be set once script execution
+    # starts, not when `variables:` is expanded at pipeline-creation time.
+    - test -n "${PREVIEW_URL}" || { echo "PREVIEW_URL is empty"; exit 1; }
+    # SYSTEM_CONFIG_PATH/AGENT_NAME come from the variables: block above, read
+    # here via os.environ rather than interpolated into the Python source, so
+    # a quote in either value can't break the generated script. The render
+    # step: rejects an explicit agents.enabled: false outright (this job
+    # needs live agent calls against the preview endpoint; an absent key
+    # keeps the framework default of true); accepts agent definitions
+    # declared either flat (agents.<name>) or nested under a literal agents
+    # key (agents.agents.<name> - the framework's AgentsConfig schema accepts
+    # both); requires agents.default.agent to be set to one of those agents
+    # (otherwise a conversation that doesn't name its own agent silently
+    # falls back to the framework's untouched localhost:8080 default,
+    # bypassing every check below); and then checks every named agent's
+    # api_base plus
+    # agents.default.agent_config.api_base (the lowest-priority fallback in
+    # the resolution chain) against the placeholder - a dataset conversation
+    # can select a different agent by name or tag at runtime
+    # (EvaluationPipeline._resolve_driver_for_conversation), and that agent
+    # would otherwise reach whatever static endpoint it already has
+    # configured instead of this MR's preview. A per-conversation
+    # agent_config override inside the eval dataset itself is not visible to
+    # this check - it trusts the curated dataset from Step 1 not to hardcode
+    # a static endpoint there. Once validated, every agent block (and
+    # default.agent_config, if set) that held the placeholder gets its
+    # api_base set to the preview URL - not just AGENT_NAME's - and the
+    # whole file is re-serialized with yaml.safe_dump - a parse-and-
+    # reserialize round trip rather than a raw text substitution, so a
+    # preview URL containing a quote or other YAML-significant character
+    # cannot produce invalid YAML. The rendered
+    # copy is written alongside the original (same dir, `.ci.yaml` suffix) so
+    # any relative path inside it (dataset path, prompt files, output dir)
+    # keeps resolving the way it did before rendering; it drops the
+    # original's comments and formatting, which is fine since it is a
+    # machine-only artifact for this job. RENDERED_SYSTEM_CONFIG is exported
+    # for the later steps below and for `evaluate-mr`'s own script -
+    # before_script and script share one shell session, so the export
+    # carries over.
+    - |
+      python3 -c "
+      import os, pathlib, shlex, yaml
+
+      path = pathlib.Path(os.environ['SYSTEM_CONFIG_PATH'])
+      cfg = yaml.safe_load(path.read_text()) or {}
+      agents_section = cfg.get('agents') or {}
+
+      if agents_section.get('enabled') is False:
+          raise SystemExit(
+              'agents.enabled is explicitly false in ' + str(path) + ' - '
+              'this job evaluates a live preview endpoint and needs '
+              'agents.enabled: true (omit the key to keep its default of '
+              'true).'
+          )
+
+      named_agents = {
+          key: value for key, value in agents_section.items()
+          if key not in ('enabled', 'default', 'agents')
+      }
+      nested_agents = agents_section.get('agents')
+      if isinstance(nested_agents, dict):
+          named_agents.update(nested_agents)
+
+      default_block = agents_section.get('default') or {}
+      default_agent_raw = default_block.get('agent')
+      if isinstance(default_agent_raw, str):
+          default_agent_names = [default_agent_raw]
+      elif isinstance(default_agent_raw, list):
+          default_agent_names = default_agent_raw
+      else:
+          default_agent_names = []
+      if not default_agent_names:
+          raise SystemExit(
+              'agents.default.agent is not set in ' + str(path) + ' - a '
+              'conversation that does not name its own agent silently falls '
+              'back to an untouched framework default '
+              '(http://localhost:8080, see '
+              'EvaluationPipeline._resolve_default_agent_config), bypassing '
+              'every check below entirely. Set agents.default.agent to a '
+              'validated agent name.'
+          )
+      missing_default = [n for n in default_agent_names if n not in named_agents]
+      if missing_default:
+          raise SystemExit(
+              'agents.default.agent in ' + str(path) + ' names ' +
+              repr(missing_default) + ', not found under agents: (checked '
+              'both the flat and agents.agents nested forms).'
+          )
+
+      agent_name = os.environ['AGENT_NAME']
+      if agent_name not in named_agents:
+          raise SystemExit(
+              'Agent ' + repr(agent_name) + ' not found under agents: in ' +
+              str(path) + ' (checked both the flat and agents.agents nested '
+              'forms).'
+          )
+
+      placeholder = '__EVAL_API_BASE__'
+      default_agent_config = default_block.get('agent_config') or {}
+
+      checks = dict(named_agents)
+      checks['agents.default.agent_config'] = default_agent_config
+      stale = {
+          name: block.get('api_base')
+          for name, block in checks.items()
+          if isinstance(block, dict)
+          and 'api_base' in block
+          and block.get('api_base') != placeholder
+      }
+      if stale:
+          raise SystemExit(
+              'The following agents.* entries in ' + str(path) + ' have a '
+              'static api_base instead of the literal placeholder ' +
+              repr(placeholder) + ': ' + repr(stale) + ' - each must point '
+              'at the preview endpoint for this MR, since any of them can '
+              'be selected by a tagged conversation in the eval dataset '
+              '(see SKILL.md Step 1).'
+          )
+
+      agent_cfg = named_agents[agent_name]
+      if agent_cfg.get('api_base') != placeholder:
+          raise SystemExit(
+              'agents.' + agent_name + '.api_base in ' + str(path) +
+              ' is ' + repr(agent_cfg.get('api_base')) + ', not the '
+              'literal placeholder ' + repr(placeholder) + ' - it must be '
+              'the placeholder, not a static URL (see SKILL.md Step 1).'
+          )
+
+      preview_url = os.environ['PREVIEW_URL']
+      for block in list(named_agents.values()) + [default_agent_config]:
+          if isinstance(block, dict) and block.get('api_base') == placeholder:
+              block['api_base'] = preview_url
+
+      rendered = path.with_suffix('.ci.yaml')
+      rendered.write_text(yaml.safe_dump(cfg, sort_keys=False))
+      with open('rendered_config_path.env', 'w', encoding='utf-8') as fh:
+          fh.write('RENDERED_SYSTEM_CONFIG=' + shlex.quote(str(rendered)) + '\n')
+      "
+    - . ./rendered_config_path.env && export RENDERED_SYSTEM_CONFIG
+    # *_summary.json (what the gate reads) is only written when `json` is
+    # enabled for the `file` storage backend. The current schema nests this
+    # under storage: [{type: file, enabled_outputs: [...]}] - output: is the
+    # deprecated pre-storage form, still read as a fallback. No file backend
+    # entry, or no enabled_outputs key on it, means the framework default
+    # (csv/json/txt, json included) applies, so that is treated as a pass.
+    - |
+      python3 -c "
+      import os, sys, yaml
+      cfg = yaml.safe_load(open(os.environ['RENDERED_SYSTEM_CONFIG'], encoding='utf-8')) or {}
+      storage = cfg.get('storage')
+      if storage is None and 'output' in cfg:
+          storage = [{'type': 'file', **(cfg.get('output') or {})}]
+      storage = storage or []
+      file_backends = [b for b in storage if isinstance(b, dict) and b.get('type') == 'file']
+      if not file_backends:
+          sys.exit(0)
+      enabled = file_backends[0].get('enabled_outputs')
+      if enabled is None:
+          sys.exit(0)
+      sys.exit(0 if 'json' in enabled else 'storage[type=file].enabled_outputs must include json for the eval gate to read *_summary.json')
+      "
   artifacts:
     reports:
       junit: eval-report.xml
@@ -60,11 +239,13 @@ variables:
 # Per-MR run: a fast tagged subset against this MR's own preview endpoint.
 evaluate-mr:
   extends: .evaluate-base
+  # <BASE_JOB_TEMPLATE> may itself assume artifacts from an earlier stage
+  # (e.g. a build/install job). Adding `needs:` turns this into a DAG job that
+  # ONLY waits for and downloads artifacts from the job(s) listed here - check
+  # what <BASE_JOB_TEMPLATE> relies on and add it to `needs:` too if so.
   needs:
     - job: <DEPLOY_PREVIEW_JOB>
       artifacts: true
-  variables:
-    EVAL_API_BASE: "${PREVIEW_URL}"
   rules:
     # Fork MRs do not receive protected or masked variables, so API_KEY and
     # the judge credential would be empty and the job would fail confusingly.
@@ -81,18 +262,25 @@ evaluate-mr:
       when: on_success
     - when: never
   script:
-    - lightspeed-eval --system-config system.ci.yaml --eval-data <DATASET_PATH> --output-dir ls-eval-out --tags <FAST_SUBSET_TAG>
+    - lightspeed-eval --system-config "${RENDERED_SYSTEM_CONFIG}" --eval-data "${DATASET_PATH}" --output-dir ls-eval-out --tags "${FAST_SUBSET_TAG}"
+    # --min-pass-rate/--max-error-rate are deliberately omitted: the script's
+    # own argparse defaults already read EVAL_MIN_PASS_RATE/EVAL_MAX_ERROR_RATE
+    # via _env_float, which falls back cleanly on an empty/unset variable.
+    # Passing them explicitly here would hand argparse's `type=float` a bare
+    # empty string on an unset/blank variable and crash instead of falling
+    # back.
     - >
       python3 scripts/ci/gate_eval_results.py ls-eval-out
-      --min-pass-rate "${EVAL_MIN_PASS_RATE}"
-      --max-error-rate "${EVAL_MAX_ERROR_RATE}"
       --junit-out eval-report.xml
       --post-mr-comment
       --report-only
   # Draft starts in the Observe stage (SKILL.md Step 7): --report-only means
-  # the gate always exits 0, so every MR gets a visible pass-rate/quality-score
-  # comment with no merge at risk. allow_failure here is belt-and-braces, not
-  # load-bearing, while --report-only is set.
+  # the gate always exits 0 once it reaches a threshold check, so every MR
+  # gets a visible pass-rate/error-rate comment with no merge at risk.
+  # allow_failure here IS load-bearing even in Observe: main() returns 1 on a
+  # GateError (missing/unreadable *_summary.json) before it ever consults
+  # --report-only, so a report-loading failure still fails the job and needs
+  # allow_failure: true to stay non-blocking.
   #   Advise stage: drop --report-only above (the gate can now fail the job,
   #   but allow_failure: true below still keeps it from blocking the merge).
   #   Enforce stage: also flip allow_failure to false, once Advise-stage
