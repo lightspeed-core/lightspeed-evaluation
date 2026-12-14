@@ -12,15 +12,19 @@ aiohttp==3.14.5
 aiosignal==1.4.0
     # via aiohttp
 annotated-doc==0.0.7
-    # via typer
+    # via
+    #   fastapi
+    #   typer
 annotated-types==0.8.0
     # via pydantic
 anyio==4.16.0
     # via
+    #   fastapi
     #   httpx
     #   httpx2
     #   langsmith
     #   openai
+    #   starlette
 appdirs==1.4.4
     # via ragas
 asgiref==3.13.0
@@ -98,6 +102,8 @@ docstring-parser==0.18.0
     # via instructor
 execnet==2.1.2
     # via pytest-xdist
+fastapi==0.165.2
+    # via lightspeed-evaluation
 fastuuid==0.14.0
     # via litellm
 filelock==4.3.1
@@ -327,6 +333,7 @@ opentelemetry-api==1.45.2
     # via
     #   confident-trace
     #   deepeval
+    #   fastapi
     #   opentelemetry-exporter-http-transport
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
@@ -375,6 +382,7 @@ orjson==3.13.0
     # via
     #   langgraph-sdk
     #   langsmith
+    #   lightspeed-evaluation
 ormsgpack==1.13.1
     # via langgraph-checkpoint
 packaging==26.4
@@ -435,6 +443,7 @@ pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementati
 pydantic==2.12.5
     # via
     #   deepeval
+    #   fastapi
     #   instructor
     #   langchain
     #   langchain-core
@@ -571,6 +580,8 @@ sqlalchemy==2.0.43
     # via
     #   langchain-community
     #   lightspeed-evaluation
+starlette==1.10.0
+    # via fastapi
 sympy==1.14.0
     # via torch
 tabulate==0.9.0
@@ -623,6 +634,7 @@ typing-extensions==4.16.0
     #   aiohttp
     #   aiosignal
     #   anyio
+    #   fastapi
     #   grpcio
     #   httpx2
     #   huggingface-hub
@@ -643,6 +655,7 @@ typing-extensions==4.16.0
     #   referencing
     #   sentence-transformers
     #   sqlalchemy
+    #   starlette
     #   torch
     #   typing-inspect
     #   typing-inspection
@@ -650,6 +663,7 @@ typing-inspect==0.9.0
     # via dataclasses-json
 typing-inspection==0.4.5
     # via
+    #   fastapi
     #   pydantic
     #   pydantic-settings
 tzdata==2026.6

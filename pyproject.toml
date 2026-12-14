@@ -39,6 +39,16 @@ dependencies = [
     "instructor<1.15.0", # 1.15.x has a race condition bug in ModeRegistry.get_handlers(), downgrading until it is resolved upstream
     "deepeval>=4.3.0,<=4.3.6",
     "litellm>=1.102.2,<1.103.0",
+    # Runtime requirement of litellm, missing from its base deps (only in its
+    # `proxy` extra): every litellm cache hit imports proxy modules that need
+    # fastapi and orjson (orjson is in the tree only incidentally, via
+    # langgraph-sdk/langsmith). Needed whenever caching is enabled
+    # (DeepEval/Ragas metrics set litellm.cache).
+    # TEMPORARY FIX: remove once we move to a litellm release without the
+    # proxy import on the cache-hit path (fixed upstream by 1.113.4, but that
+    # release also drops litellm's DISK cache backend).
+    "fastapi>=0.165.0,<=0.165.2",
+    "orjson==3.13.0",
     "pydantic>=2.10.0,<=2.12.5",
     "pyyaml>=6.0,<=6.0.2",
     "jmespath>=1.0.0,<2.0.0",  # config-driven signal extraction (curate ingestion)

@@ -241,3 +241,20 @@ class TestDeepEvalMetrics:
             turn_data=None,
             is_conversation=True,
         )
+
+
+def test_litellm_cache_hit_import_chain_resolves() -> None:
+    """Regression: litellm cache-hit path lazily imports fastapi-dependent modules.
+
+    litellm (>=1.100) imports proxy pass-through handlers (which import fastapi)
+    on every cache hit. When caching is enabled (DeepEval/Ragas set
+    litellm.cache), any cached judge/embedding call fails with
+    ModuleNotFoundError if fastapi is missing.
+    """
+    caching_handler = pytest.importorskip("litellm.caching.caching_handler")
+    defer_check = getattr(
+        caching_handler, "_should_defer_streaming_cache_hit_callbacks", None
+    )
+    if defer_check is None:
+        pytest.skip("litellm version no longer has this cache-hit helper")
+    assert defer_check(cached_result=object()) is False
