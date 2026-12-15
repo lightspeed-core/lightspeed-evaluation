@@ -9,13 +9,18 @@
 #     (and any other agent's api_base, plus agents.default.agent_config.api_base)
 #     is the literal string __EVAL_API_BASE__, whose agents.enabled is not
 #     explicitly false, and whose agents.default.agent names one of those
-#     agents (see the render step below)
+#     agents (see the render step below). A config carrying only the legacy
+#     top-level api: block and no agents: section is valid to the framework
+#     (it auto-migrates), but this template reads the raw YAML and will
+#     reject it - rewrite it as an explicit agents: block first, see the
+#     skill's references/discovery.md
 #   - a job <DEPLOY_PREVIEW_JOB> that provisions a per-MR endpoint and exports
 #     its URL as PREVIEW_URL via a dotenv artifact
 #   - CI variables: API_KEY (masked) for the preview endpoint, a judge-LLM
 #     credential, and GITLAB_EVAL_TOKEN (masked, 'api' scope) for the MR
-#     comment evaluate-mr posts by default in the Observe stage (see SKILL.md
-#     Step 7) - CI_JOB_TOKEN cannot post notes. Without it the job still runs
+#     comment evaluate-mr posts by default in the Observe stage (see the
+#     skill's references/rollout.md) - CI_JOB_TOKEN cannot post notes.
+#     Without it the job still runs
 #     and just skips the comment with a warning.
 
 variables:
@@ -34,10 +39,24 @@ variables:
   # render step's Python source or the eval command - a value containing a
   # quote or shell metacharacter stays inert data instead of breaking the
   # generated script.
-  SYSTEM_CONFIG_PATH: "<SYSTEM_CONFIG_PATH>"
-  AGENT_NAME: "<AGENT_NAME>"
-  DATASET_PATH: "<DATASET_PATH>"
-  FAST_SUBSET_TAG: "<FAST_SUBSET_TAG>"
+  #
+  # All four use `expand: false`. GitLab expands $-references inside
+  # YAML-defined variables by default, so a literal discovered value such as
+  # `eval/$CI_PROJECT_NAME/dataset.yaml` or a tag containing `$` would be
+  # rewritten before Python or the quoted CLI argument ever sees it, and the
+  # job would read a different path. These are literal data, not templates.
+  SYSTEM_CONFIG_PATH:
+    value: "<SYSTEM_CONFIG_PATH>"
+    expand: false
+  AGENT_NAME:
+    value: "<AGENT_NAME>"
+    expand: false
+  DATASET_PATH:
+    value: "<DATASET_PATH>"
+    expand: false
+  FAST_SUBSET_TAG:
+    value: "<FAST_SUBSET_TAG>"
+    expand: false
 
 .evaluate-base:
   extends:
@@ -121,13 +140,30 @@ variables:
               'true).'
           )
 
-      named_agents = {
+      flat_agents = {
           key: value for key, value in agents_section.items()
           if key not in ('enabled', 'default', 'agents')
       }
       nested_agents = agents_section.get('agents')
-      if isinstance(nested_agents, dict):
-          named_agents.update(nested_agents)
+      nested_agents = nested_agents if isinstance(nested_agents, dict) else {}
+      # A name declared in BOTH forms is rejected rather than merged. The
+      # framework walks agents: in YAML order and lets the last definition
+      # win (AgentsConfig.extract_agent_definitions), so merging one form
+      # over the other here would validate and render a block the framework
+      # then discards - e.g. a nested 'a' holding the placeholder passes
+      # preflight while a later flat 'a' holding a static URL is the one
+      # actually used. Ambiguous either way: make the config owner pick one
+      # form.
+      duplicate_agents = sorted(set(flat_agents) & set(nested_agents))
+      if duplicate_agents:
+          raise SystemExit(
+              'Agent name(s) ' + repr(duplicate_agents) + ' are declared '
+              'both flat (agents.<name>) and nested (agents.agents.<name>) '
+              'in ' + str(path) + '. The framework resolves this by YAML '
+              'order, so preflight cannot tell which definition the run will '
+              'use. Declare each agent in exactly one of the two forms.'
+          )
+      named_agents = {**flat_agents, **nested_agents}
 
       default_block = agents_section.get('default') or {}
       default_agent_raw = default_block.get('agent')
@@ -199,6 +235,33 @@ variables:
           if isinstance(block, dict) and block.get('api_base') == placeholder:
               block['api_base'] = preview_url
 
+      # Agent-response caching is enabled by default and its cache key covers
+      # the query, provider, model, system prompt and extra request params -
+      # NOT api_base. A .caches/agent tree left over from an earlier pipeline
+      # would therefore replay the previous MR's answers against this MR's
+      # preview URL, scoring a build that was never deployed. GitLab's default
+      # GIT_CLEAN_FLAGS wipes untracked files between jobs, but a cache: entry
+      # or relaxed clean flags inherited from <BASE_JOB_TEMPLATE> can keep it,
+      # so don't rely on that: scope the whole cache tree to this pipeline.
+      # Judge/embedding caching stays separate - it lives in its own subdir
+      # under the same base dir (.caches/llm vs .caches/agent) and is only
+      # affected in that it also starts empty each pipeline, which costs a
+      # little judge spend and can never mis-score. An explicit per-agent
+      # cache_dir would escape the scoping, so it is dropped from the rendered
+      # copy; the original file is untouched.
+      # (The CLI's own --cache-warmup flag clears caches instead of isolating
+      # them, but it resolves the agent cache path from the legacy api: block,
+      # so it misses an explicit per-agent cache_dir. Scoping here covers both
+      # and leaves no state behind to clear.)
+      core_section = cfg.get('core')
+      core_section = core_section if isinstance(core_section, dict) else {}
+      cache_scope = os.environ.get('CI_PIPELINE_ID') or 'local'
+      core_section['cache_base_dir'] = '.caches/pipeline-' + cache_scope
+      cfg['core'] = core_section
+      for block in list(named_agents.values()) + [default_agent_config]:
+          if isinstance(block, dict):
+              block.pop('cache_dir', None)
+
       rendered = path.with_suffix('.ci.yaml')
       rendered.write_text(yaml.safe_dump(cfg, sort_keys=False))
       with open('rendered_config_path.env', 'w', encoding='utf-8') as fh:
@@ -243,6 +306,10 @@ evaluate-mr:
   # (e.g. a build/install job). Adding `needs:` turns this into a DAG job that
   # ONLY waits for and downloads artifacts from the job(s) listed here - check
   # what <BASE_JOB_TEMPLATE> relies on and add it to `needs:` too if so.
+  # This entry is NOT optional: a merge-request pipeline whose rules include
+  # this job but not <DEPLOY_PREVIEW_JOB> fails at pipeline creation. Compare
+  # the two jobs' rules (see the skill's references/discovery.md) and either
+  # narrow the rules below or add `optional: true` here.
   needs:
     - job: <DEPLOY_PREVIEW_JOB>
       artifacts: true
@@ -256,7 +323,7 @@ evaluate-mr:
         - <DATASET_PATH>
         - <SYSTEM_CONFIG_PATH>
         # "Always trigger" + confirmed "ask the owners" paths from the
-        # three-bucket classification in SKILL.md Step 5 - repo owners should
+        # three-bucket classification in SKILL.md references/discovery.md - repo owners should
         # review/edit this list before the draft MR is merged.
         - <SOURCE_PATHS_THAT_AFFECT_AGENT_BEHAVIOR>
       when: on_success
@@ -274,7 +341,8 @@ evaluate-mr:
       --junit-out eval-report.xml
       --post-mr-comment
       --report-only
-  # Draft starts in the Observe stage (SKILL.md Step 7): --report-only means
+  # Draft starts in the Observe stage (see the skill's
+  # references/rollout.md): --report-only means
   # the gate always exits 0 once it reaches a threshold check, so every MR
   # gets a visible pass-rate/error-rate comment with no merge at risk.
   # allow_failure here IS load-bearing even in Observe: main() returns 1 on a

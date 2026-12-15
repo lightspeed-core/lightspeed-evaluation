@@ -26,23 +26,53 @@ _SPEC.loader.exec_module(gate_eval_results)
 GateError = gate_eval_results.GateError
 
 
-# --- _env_float ---------------------------------------------------------
+# --- threshold parsing: env defaults and CLI overrides --------------------
 
 
 @pytest.mark.parametrize(
-    ("env_value", "default", "expected"),
+    ("env_value", "expected"),
     [
-        (None, 42.0, 42.0),  # unset
-        ("", 42.0, 42.0),  # defined but empty - the GateError-in-the-wild case
-        ("   ", 42.0, 42.0),  # whitespace-only
-        ("12.5", 42.0, 12.5),
+        (None, 90.0),  # unset
+        ("", 90.0),  # defined but empty - the crash-in-the-wild case
+        ("   ", 90.0),  # whitespace-only
+        ("12.5", 12.5),
+        ("0", 0.0),  # valid edge
+        ("100", 100.0),  # valid edge
     ],
 )
-def test_env_float(monkeypatch, env_value, default, expected):
-    monkeypatch.delenv("SOME_VAR", raising=False)
+def test_min_pass_rate_from_env(monkeypatch, env_value, expected):
+    monkeypatch.delenv("EVAL_MIN_PASS_RATE", raising=False)
     if env_value is not None:
-        monkeypatch.setenv("SOME_VAR", env_value)
-    assert gate_eval_results._env_float("SOME_VAR", default) == expected
+        monkeypatch.setenv("EVAL_MIN_PASS_RATE", env_value)
+    args = gate_eval_results.parse_args(["out"])
+    assert args.min_pass_rate == expected
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "-inf", "-1", "101", "abc"])
+def test_invalid_env_threshold_is_an_argument_error(monkeypatch, bad):
+    monkeypatch.setenv("EVAL_MIN_PASS_RATE", bad)
+    with pytest.raises(SystemExit):
+        gate_eval_results.parse_args(["out"])
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "-1", "101", "abc"])
+def test_invalid_cli_threshold_is_an_argument_error(monkeypatch, bad):
+    monkeypatch.delenv("EVAL_MAX_ERROR_RATE", raising=False)
+    with pytest.raises(SystemExit):
+        gate_eval_results.parse_args(["out", "--max-error-rate", bad])
+
+
+def test_cli_override_wins_over_an_invalid_env_value(monkeypatch):
+    # An unusable variable must not block a run that overrides it anyway.
+    monkeypatch.setenv("EVAL_MIN_PASS_RATE", "not-a-number")
+    args = gate_eval_results.parse_args(["out", "--min-pass-rate", "75"])
+    assert args.min_pass_rate == 75.0
+
+
+def test_cli_override_wins_over_a_valid_env_value(monkeypatch):
+    monkeypatch.setenv("EVAL_MAX_ERROR_RATE", "10")
+    args = gate_eval_results.parse_args(["out", "--max-error-rate", "3"])
+    assert args.max_error_rate == 3.0
 
 
 # --- _sum_counts / _merge_overall / _merge_groups -----------------------
@@ -138,7 +168,7 @@ def test_load_summary_merges_nested_runs(tmp_path):
     assert extra_breaches == []
 
 
-def test_load_summary_reports_partial_crash_as_a_breach_not_a_crash(tmp_path):
+def test_load_summary_reports_a_reportless_run_as_a_breach_not_a_crash(tmp_path):
     base = tmp_path / "eval_20260101_000000"
     ok_run = base / "ls_api" / "run_0"
     ok_run.mkdir(parents=True)
@@ -146,20 +176,22 @@ def test_load_summary_reports_partial_crash_as_a_breach_not_a_crash(tmp_path):
         ok_run / "foo_summary.json",
         {"TOTAL": 10, "PASS": 10, "FAIL": 0, "ERROR": 0, "SKIPPED": 0},
     )
-    crashed_run = base / "ls_api" / "run_1"
-    crashed_run.mkdir(parents=True)  # no summary written - simulates a crash
+    reportless_run = base / "ls_api" / "run_1"
+    reportless_run.mkdir(parents=True)  # crash, or an agent with no cases
 
     stats, desc, extra_breaches = gate_eval_results.load_summary(tmp_path)
 
     # The survivor's results are still reported, not swallowed.
     assert stats["overall"]["TOTAL"] == 10
-    assert "crashed" in desc
+    assert "wrote no report" in desc
     assert len(extra_breaches) == 1
     assert "1 of 2 run(s)" in extra_breaches[0]
-    assert "crashed before writing a report" in extra_breaches[0]
+    # Both causes are named: the artifacts cannot tell them apart.
+    assert "crashed" in extra_breaches[0]
+    assert "no selected conversation routed to that agent" in extra_breaches[0]
 
 
-def test_load_summary_all_runs_crashed_is_zero_total_not_an_exception(tmp_path):
+def test_load_summary_no_run_wrote_a_report_is_zero_total_not_an_exception(tmp_path):
     base = tmp_path / "eval_20260101_000000"
     (base / "ls_api" / "run_0").mkdir(parents=True)
 

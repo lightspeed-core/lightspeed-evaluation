@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import urllib.error
@@ -43,16 +44,56 @@ class GateError(Exception):
     """Raised when the report files cannot be read or understood."""
 
 
-def _env_float(name: str, default: float) -> float:
-    """Read a float CI variable, falling back to ``default`` if unset or empty.
+def _parse_rate(raw: str, source: str = "") -> float:
+    """Parse a percentage threshold, or raise ``ValueError``.
+
+    ``source`` names where the value came from, for the message; argparse
+    adds the option name itself, so the command-line path leaves it empty.
+
+    Rejects anything that is not a finite number in the inclusive 0-100
+    range. ``float()`` alone accepts ``nan`` and ``inf``: a NaN threshold
+    makes every ``<``/``>`` comparison in `check_thresholds` false, so the
+    gate would silently pass every run, and an out-of-range one is either
+    always or never breached. Both are configuration mistakes worth failing
+    loudly on. 0 and 100 are valid (gate disabled / nothing may fail).
+    """
+    prefix = f"{source}: " if source else ""
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ValueError(f"{prefix}{raw!r} is not a number.") from exc
+    if not math.isfinite(value) or not 0.0 <= value <= 100.0:
+        raise ValueError(
+            f"{prefix}{raw!r} must be a finite percentage between 0 and 100."
+        )
+    return value
+
+
+def _rate_arg(raw: str) -> float:
+    """``argparse`` type for a percentage threshold given on the command line."""
+    try:
+        return _parse_rate(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def _env_rate(name: str, default: float, parser: argparse.ArgumentParser) -> float:
+    """Read a percentage CI variable, falling back to ``default`` if unset/empty.
 
     A GitLab CI variable that is defined but left empty is common (e.g. a
     project variable declared with no value), and ``float("")`` would
-    otherwise crash with a bare traceback in ``parse_args`` before any of
-    this script's own error handling runs.
+    otherwise crash with a bare traceback. Resolved after parsing, and only
+    when the option was not given on the command line, so an explicit flag
+    still works when the matching variable holds junk.
     """
-    value = os.environ.get(name, "").strip()
-    return float(value) if value else default
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return _parse_rate(raw, f"${name}")
+    except ValueError as exc:
+        parser.error(str(exc))
+        raise  # unreachable: parser.error exits, but keeps the type checker happy
 
 
 def find_latest(output_dir: Path, suffix: str) -> Optional[Path]:
@@ -82,11 +123,15 @@ def find_nested_summaries(output_dir: Path) -> tuple[list[Path], list[Path]]:
     mode, where there is no ``eval_*`` nesting at all.
 
     The second element lists ``run_<N>`` directories with no
-    ``*_summary.json`` - the run crashed before writing a report
-    (``orchestrator.py`` creates ``run_output_dir`` up front, so the
-    directory's existence doesn't mean it succeeded). Callers surface these
-    as a breach rather than raising here, so one crashed run out of several
-    doesn't suppress the report for the rest.
+    ``*_summary.json``. ``orchestrator.py`` creates ``run_output_dir`` up
+    front and leaves it empty in two cases that its own artifacts do not
+    distinguish: the run crashed before writing a report, or it succeeded
+    with nothing to do because no selected conversation routed to that agent
+    (``_run_single`` returns early on an empty filter, and the
+    ``runs_succeeded`` count in ``eval_report.json`` counts loadable
+    summaries, so it is short in both cases). Callers surface these as one
+    breach naming both causes rather than raising here, so a run that
+    produced no report doesn't suppress the report for the rest.
     """
     eval_dirs = list(output_dir.glob("eval_*"))
     if not eval_dirs:
@@ -208,8 +253,8 @@ def load_summary(output_dir: Path) -> tuple[dict[str, Any], str, list[str]]:
     report count, not just a path, since a nested execution merges several
     reports into one and a directory name alone doesn't say so), and any
     extra breach messages that don't come from `check_thresholds` - namely a
-    crashed run under a nested execution, which is reported as a breach on
-    the merged survivors rather than aborting the whole gate.
+    run under a nested execution that wrote no report, which is reported as
+    a breach on the merged survivors rather than aborting the whole gate.
     """
     nested, missing = find_nested_summaries(output_dir)
     extra_breaches = []
@@ -217,24 +262,27 @@ def load_summary(output_dir: Path) -> tuple[dict[str, Any], str, list[str]]:
         eval_dir = missing[0].parent.parent
         extra_breaches.append(
             f"{len(missing)} of {len(nested) + len(missing)} run(s) under "
-            f"{eval_dir} produced no *_summary.json (crashed before writing "
-            "a report): " + ", ".join(str(p) for p in missing)
+            f"{eval_dir} produced no *_summary.json - either the run crashed "
+            "before writing a report, or no selected conversation routed to "
+            "that agent (check the job log; if the agent is expected to have "
+            "no cases in this subset, drop it from agents.default.agent for "
+            "the CI run): " + ", ".join(str(p) for p in missing)
         )
 
     if nested:
         eval_dir = nested[0].parents[2]
         desc = f"{len(nested)} *_summary.json report(s) merged from {eval_dir}"
         if missing:
-            desc += f" ({len(missing)} run(s) crashed, see breach above)"
+            desc += f" ({len(missing)} run(s) wrote no report, see breach above)"
         return merge_summaries(nested), desc, extra_breaches
 
     if missing:
-        # Every run under the latest execution crashed - nothing to merge.
-        # check_thresholds will turn the resulting TOTAL=0 into its own
-        # breach; the message above still explains why.
+        # No run under the latest execution wrote a report - nothing to
+        # merge. check_thresholds will turn the resulting TOTAL=0 into its
+        # own breach; the message above still explains why.
         return (
             merge_summaries([]),
-            f"0 *_summary.json reports ({len(missing)} run(s) crashed)",
+            f"0 *_summary.json reports ({len(missing)} run(s) wrote none)",
             extra_breaches,
         )
 
@@ -408,7 +456,7 @@ def build_markdown(
     """Build the merge request comment body.
 
     ``report_only`` must reflect the actual ``--report-only`` flag so an
-    Observe-stage breach (SKILL.md Step 7 - the default, non-blocking stage)
+    Observe-stage breach (the default, non-blocking stage)
     renders as a warning rather than the same "❌ FAILED" verdict a real,
     merge-blocking failure gets. Without it, every Observe-stage comment
     looks identical to an Enforce-stage one on an MR that isn't actually at
@@ -575,17 +623,27 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     """Parse command line arguments."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("output_dir", type=Path, help="lightspeed-eval --output-dir")
+    # Both rates default to None here and are resolved from the environment
+    # after parsing (see below), so an unusable $EVAL_* value is reported as
+    # an argument error - and only when it is actually used, rather than
+    # crashing a run that overrides it on the command line anyway.
     parser.add_argument(
         "--min-pass-rate",
-        type=float,
-        default=_env_float("EVAL_MIN_PASS_RATE", DEFAULT_MIN_PASS_RATE),
-        help="Minimum overall pass rate as a percentage, 0-100 (default: 90).",
+        type=_rate_arg,
+        default=None,
+        help=(
+            "Minimum overall pass rate as a percentage, 0-100 "
+            "(default: $EVAL_MIN_PASS_RATE, else 90)."
+        ),
     )
     parser.add_argument(
         "--max-error-rate",
-        type=float,
-        default=_env_float("EVAL_MAX_ERROR_RATE", DEFAULT_MAX_ERROR_RATE),
-        help="Maximum overall error rate as a percentage, 0-100 (default: 15).",
+        type=_rate_arg,
+        default=None,
+        help=(
+            "Maximum overall error rate as a percentage, 0-100 "
+            "(default: $EVAL_MAX_ERROR_RATE, else 15)."
+        ),
     )
     parser.add_argument(
         "--min-evaluations",
@@ -605,10 +663,19 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         help=(
             "Compute and report threshold breaches but always exit 0. For the "
             "Observe rollout stage, where results should be visible without "
-            "putting any merge at risk (see SKILL.md Step 7)."
+            "putting any merge at risk."
         ),
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.min_pass_rate is None:
+        args.min_pass_rate = _env_rate(
+            "EVAL_MIN_PASS_RATE", DEFAULT_MIN_PASS_RATE, parser
+        )
+    if args.max_error_rate is None:
+        args.max_error_rate = _env_rate(
+            "EVAL_MAX_ERROR_RATE", DEFAULT_MAX_ERROR_RATE, parser
+        )
+    return args
 
 
 def main(argv: Optional[list[str]] = None) -> int:
