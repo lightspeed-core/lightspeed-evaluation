@@ -50,9 +50,12 @@ certifi==2026.11.20
     #   httpx
     #   langchain-core
     #   langchain-openai
+    #   litellm
     #   requests
-cffi==2.1.1 ; platform_python_implementation != 'PyPy'
-    # via cryptography
+cffi==2.1.1
+    # via
+    #   cryptography
+    #   soundfile
 charset-normalizer==3.5.3
     # via requests
 click==8.3.3
@@ -117,6 +120,7 @@ filelock==4.3.1
     #   datasets
     #   huggingface-hub
     #   lightspeed-evaluation
+    #   litellm
 filetype==1.2.0
     # via langchain-google-genai
 fonttools==4.69.1
@@ -158,8 +162,12 @@ h11==0.16.0
     # via
     #   httpcore
     #   httpcore2
+h2==4.4.1
+    # via httpx
 hf-xet==1.8.0 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
     # via huggingface-hub
+hpack==4.2.0
+    # via h2
 httpcore==1.0.9
     # via httpx
 httpcore2==2.16.2 ; sys_platform != 'emscripten'
@@ -183,7 +191,10 @@ huggingface-hub==1.16.1
     # via
     #   datasets
     #   langchain-huggingface
+    #   litellm
     #   tokenizers
+hyperframe==6.1.0
+    # via h2
 idna==3.20
     # via
     #   anyio
@@ -270,7 +281,7 @@ langsmith==0.16.2
     # via
     #   langchain-community
     #   langchain-core
-litellm==1.102.4
+litellm==1.108.27
     # via lightspeed-evaluation
 lxml==6.1.3
     # via sacrebleu
@@ -318,6 +329,7 @@ numpy==2.3.2
     #   scikit-network
     #   scipy
     #   seaborn
+    #   soundfile
 openai==2.54.0
     # via
     #   deepeval
@@ -387,6 +399,7 @@ packaging==26.4
     #   huggingface-hub
     #   langchain-core
     #   langsmith
+    #   litellm
     #   marshmallow
     #   matplotlib
     #   opentelemetry-instrumentation
@@ -435,7 +448,7 @@ pyasn1==0.6.5
     # via pyasn1-modules
 pyasn1-modules==0.4.2
     # via google-auth
-pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
+pycparser==3.12 ; implementation_name != 'PyPy'
     # via cffi
 pydantic==2.12.5
     # via
@@ -497,7 +510,7 @@ python-dotenv==1.2.4
     #   pydantic-settings
 pytz==2026.6
     # via pandas
-pyyaml==6.0.2
+pyyaml==6.0.3
     # via
     #   datasets
     #   deepeval
@@ -505,6 +518,7 @@ pyyaml==6.0.2
     #   langchain-community
     #   langchain-core
     #   lightspeed-evaluation
+    #   litellm
 questionary==2.1.1
     # via deepeval
 ragas==0.4.3
@@ -571,6 +585,8 @@ sniffio==1.3.1
     # via
     #   langsmith
     #   openai
+soundfile==0.14.0
+    # via lightspeed-evaluation
 sqlalchemy==2.0.43
     # via
     #   langchain-community
@@ -628,6 +644,7 @@ typing-extensions==4.16.0
     #   langchain-core
     #   langchain-protocol
     #   langsmith
+    #   litellm
     #   openai
     #   opentelemetry-api
     #   opentelemetry-exporter-otlp-proto-grpc
@@ -640,6 +657,7 @@ typing-extensions==4.16.0
     #   pydantic-settings
     #   pytest-asyncio
     #   referencing
+    #   soundfile
     #   sqlalchemy
     #   starlette
     #   typing-inspect

@@ -63,9 +63,12 @@ certifi==2026.11.20
     #   httpx
     #   langchain-core
     #   langchain-openai
+    #   litellm
     #   requests
-cffi==2.1.1 ; platform_python_implementation != 'PyPy'
-    # via cryptography
+cffi==2.1.1
+    # via
+    #   cryptography
+    #   soundfile
 charset-normalizer==3.5.3
     # via requests
 click==8.3.3
@@ -145,6 +148,7 @@ filelock==4.3.1
     #   datasets
     #   huggingface-hub
     #   lightspeed-evaluation
+    #   litellm
     #   torch
 filetype==1.2.0
     # via langchain-google-genai
@@ -210,8 +214,12 @@ h11==0.16.0
     #   httpcore
     #   httpcore2
     #   uvicorn
+h2==4.4.1
+    # via httpx
 hf-xet==1.8.0 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
     # via huggingface-hub
+hpack==4.2.0
+    # via h2
 httpcore==1.0.9
     # via httpx
 httpcore2==2.16.2 ; sys_platform != 'emscripten'
@@ -238,9 +246,12 @@ huggingface-hub==1.16.1
     # via
     #   datasets
     #   langchain-huggingface
+    #   litellm
     #   sentence-transformers
     #   tokenizers
     #   transformers
+hyperframe==6.1.0
+    # via h2
 idna==3.20
     # via
     #   anyio
@@ -337,7 +348,7 @@ langsmith==0.16.2
     # via
     #   langchain-community
     #   langchain-core
-litellm==1.102.4
+litellm==1.108.27
     # via lightspeed-evaluation
 lxml==6.1.3
     # via sacrebleu
@@ -410,6 +421,7 @@ numpy==2.3.2
     #   seaborn
     #   sentence-transformers
     #   skops
+    #   soundfile
     #   transformers
 openai==2.54.0
     # via
@@ -491,6 +503,7 @@ packaging==26.4
     #   langchain-core
     #   langfuse
     #   langsmith
+    #   litellm
     #   marshmallow
     #   matplotlib
     #   mlflow-skinny
@@ -552,7 +565,7 @@ pyasn1==0.6.5
     # via pyasn1-modules
 pyasn1-modules==0.4.2
     # via google-auth
-pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
+pycparser==3.12 ; implementation_name != 'PyPy'
     # via cffi
 pydantic==2.12.5
     # via
@@ -623,7 +636,7 @@ pytz==2026.6
     # via pandas
 pywin32==312 ; sys_platform == 'win32'
     # via docker
-pyyaml==6.0.2
+pyyaml==6.0.3
     # via
     #   datasets
     #   deepeval
@@ -631,6 +644,7 @@ pyyaml==6.0.2
     #   langchain-community
     #   langchain-core
     #   lightspeed-evaluation
+    #   litellm
     #   mlflow-skinny
     #   transformers
 questionary==2.1.1
@@ -722,6 +736,8 @@ sniffio==1.3.1
     # via
     #   langsmith
     #   openai
+soundfile==0.14.0
+    # via lightspeed-evaluation
 sqlalchemy==2.0.43
     # via
     #   alembic
@@ -799,6 +815,7 @@ typing-extensions==4.16.0
     #   langchain-protocol
     #   langfuse
     #   langsmith
+    #   litellm
     #   mlflow-skinny
     #   openai
     #   opentelemetry-api
@@ -813,6 +830,7 @@ typing-extensions==4.16.0
     #   pytest-asyncio
     #   referencing
     #   sentence-transformers
+    #   soundfile
     #   sqlalchemy
     #   starlette
     #   torch
