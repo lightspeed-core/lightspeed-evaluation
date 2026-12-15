@@ -204,16 +204,16 @@ Note that it can be easily integrated with other APIs with a minimal change.
 |----------------|---------|-------------|
 | enabled | `"true"` |  Enable/disable API calls |
 | api_base | `"http://localhost:8080"` | Base API URL |
-| endpoint_type | `"streaming"` | streaming or query endpoint |
+| endpoint_type | `"streaming"` | Endpoint type: `streaming`, `query`, `responses`, `infer`, or `sca_stream` |
 | timeout | `300` | API request timeout in seconds  |
 | provider | `"openai"` | LLM provider for API queries (optional) |
 | model | `"gpt-4o-mini"` | Model to use for API queries (optional) |
-| no_tools | `null` | Whether to bypass tools (optional) |
+| no_tools | `null` | Whether to bypass tools (_deprecated - use `extra_request_params` if needed_) |
 | system_prompt | `null` | Custom system prompt (optional) |
 | cache_dir | `".caches/api_cache"` | Directory with cached API responses (_deprecated - use `core.cache_base_dir`_) |
 | cache_enabled | `true` | Is API cache enabled? (_deprecated - use `core.cache_enabled`_) |
 | mcp_headers | `null` | MCP headers configuration for authentication (see below) |
-| num_retries | `3` | Maximum number of retry attempts for API calls on 429 errors |
+| num_retries | `3` | Additional attempts for API calls on connection failures and 429/502/503/504 responses. Read timeouts are not retried |
 
 ### MCP Server Authentication
 
