@@ -26,16 +26,13 @@ def _config(**overrides: object) -> IngestConfig:
                     "observations[?name=='supervisor']"
                     ".output.intent.exit_reason | [-1]"
                 ),
-                "role": "model",
                 "values": {
                     "resolved": {
                         "polarity": "positive",
-                        "strength": "weak",
                         "type": "inferred",
                     },
                     "escalated": {
                         "polarity": "negative",
-                        "strength": "strong",
                         "type": "deterministic",
                     },
                 },
@@ -231,12 +228,10 @@ def test_build_conversations_single_turn() -> None:
     assert convs[0]["conversation_group_id"] == "s1"
     assert turn["query"] == "pods crashlooping"
     assert turn["response"] == "restart it"
-    # Signal is enriched at ingest with polarity/strength/type.
+    # Signal is enriched at ingest with polarity/type.
     assert turn["signals"]["exit_reason"] == {
         "value": "resolved",
-        "role": "model",
         "polarity": "positive",
-        "strength": 0.5,
         "type": "inferred",
     }
 

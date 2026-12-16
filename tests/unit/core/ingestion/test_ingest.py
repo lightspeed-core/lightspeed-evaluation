@@ -17,7 +17,9 @@ from lightspeed_evaluation.core.ingestion import (
 )
 from lightspeed_evaluation.core.ingestion.config import SourceConfig
 from lightspeed_evaluation.core.ingestion.langfuse_ingest import (
+    _backfill_session_ids,
     _build_langfuse_client,
+    _get_session_id_from_trace,
     _split_types,
     _WindowProgress,
     fetch_api,
@@ -41,9 +43,8 @@ def _write_config(path: Path, export_path: Path) -> None:
             signals:
               exit_reason:
                 query: "observations[?name=='supervisor'].output.intent.exit_reason | [-1]"
-                role: model
                 values:
-                  resolved: {{polarity: positive, strength: weak, type: inferred}}
+                  resolved: {{polarity: positive, type: inferred}}
             """))
 
 
@@ -218,9 +219,7 @@ def test_ingest_file_source_end_to_end(tmp_path: Path) -> None:
     assert turn["response"] == "restart it"
     assert turn["signals"]["exit_reason"] == {
         "value": "resolved",
-        "role": "model",
         "polarity": "positive",
-        "strength": 0.5,
         "type": "inferred",
     }
 
@@ -311,3 +310,129 @@ def test_window_progress_without_window_counts() -> None:
     progress.update([{"startTime": "2026-09-01T00:00:00Z"}, {}])
     assert progress.percent([_dt("2026-09-01T00:00:00+00:00")]) == 0.0
     assert progress.close() == 2
+
+
+def test_backfill_session_ids_skips_already_present(mocker: MockerFixture) -> None:
+    """Observations with sessionId are left alone; trace.get() is not called."""
+    client = mocker.MagicMock()
+    observations = [
+        {"id": "1", "traceId": "t1", "sessionId": "s1"},
+        {"id": "2", "traceId": "t1", "sessionId": "s1"},
+    ]
+    _backfill_session_ids(client, observations)
+    client.api.trace.get.assert_not_called()
+
+
+def test_backfill_session_ids_uses_trace_get_when_available(
+    mocker: MockerFixture,
+) -> None:
+    """When trace.get() succeeds, it populates sessionId without fallback."""
+    client = mocker.MagicMock()
+    trace = mocker.MagicMock()
+    trace.session_id = "s1"
+    client.api.trace.get.return_value = trace
+
+    observations = [
+        {"id": "1", "traceId": "t1"},
+        {"id": "2", "traceId": "t1"},
+    ]
+    _backfill_session_ids(client, observations)
+
+    client.api.trace.get.assert_called_once_with("t1")
+    client.api.observations.get_many.assert_not_called()
+    assert observations[0]["sessionId"] == "s1"
+    assert observations[1]["sessionId"] == "s1"
+
+
+def test_backfill_session_ids_falls_back_to_observations(
+    mocker: MockerFixture,
+) -> None:
+    """When trace.get() fails, falls back to observations.get_many()."""
+    client = mocker.MagicMock()
+    client.api.trace.get.side_effect = Exception("Endpoint removed")
+
+    obs_data = mocker.MagicMock()
+    obs_data.json.return_value = json.dumps({"id": "o1", "session_id": "s1"})
+    resp = mocker.MagicMock()
+    resp.data = [obs_data]
+    client.api.observations.get_many.return_value = resp
+
+    observations = [
+        {"id": "1", "traceId": "t1"},
+        {"id": "2", "traceId": "t1"},
+    ]
+    _backfill_session_ids(client, observations)
+
+    client.api.trace.get.assert_called_once_with("t1")
+    client.api.observations.get_many.assert_called_once_with(
+        trace_id="t1", fields="core", limit=1
+    )
+    assert observations[0]["sessionId"] == "s1"
+    assert observations[1]["sessionId"] == "s1"
+
+
+def test_backfill_session_ids_logs_when_both_methods_fail(
+    mocker: MockerFixture,
+) -> None:
+    """When both trace.get() and observations.get_many() fail, log and continue."""
+    client = mocker.MagicMock()
+    client.api.trace.get.side_effect = Exception("trace.get failed")
+    client.api.observations.get_many.side_effect = Exception(
+        "observations.get_many failed"
+    )
+    mock_logger = mocker.patch(
+        "lightspeed_evaluation.core.ingestion.langfuse_ingest.logger"
+    )
+
+    observations = [{"id": "1", "traceId": "t1"}]
+    _backfill_session_ids(client, observations)
+
+    assert "sessionId" not in observations[0]
+    mock_logger.warning.assert_called_once()
+    assert "t1" in str(mock_logger.warning.call_args)
+
+
+def test_get_session_id_from_trace_prefers_trace_get(mocker: MockerFixture) -> None:
+    """_get_session_id_from_trace returns sessionId from trace.get() when available."""
+    client = mocker.MagicMock()
+    trace = mocker.MagicMock()
+    trace.session_id = "s1"
+    client.api.trace.get.return_value = trace
+
+    result = _get_session_id_from_trace(client, "t1")
+
+    assert result == "s1"
+    client.api.trace.get.assert_called_once_with("t1")
+    client.api.observations.get_many.assert_not_called()
+
+
+def test_get_session_id_from_trace_falls_back_to_observations(
+    mocker: MockerFixture,
+) -> None:
+    """_get_session_id_from_trace falls back to observations when trace.get() fails."""
+    client = mocker.MagicMock()
+    client.api.trace.get.side_effect = Exception("404")
+
+    obs_data = mocker.MagicMock()
+    obs_data.json.return_value = json.dumps({"sessionId": "s2"})
+    resp = mocker.MagicMock()
+    resp.data = [obs_data]
+    client.api.observations.get_many.return_value = resp
+
+    result = _get_session_id_from_trace(client, "t1")
+
+    assert result == "s2"
+    client.api.observations.get_many.assert_called_once()
+
+
+def test_get_session_id_from_trace_returns_none_when_all_fail(
+    mocker: MockerFixture,
+) -> None:
+    """_get_session_id_from_trace returns None when both methods fail."""
+    client = mocker.MagicMock()
+    client.api.trace.get.side_effect = Exception("trace failed")
+    client.api.observations.get_many.side_effect = Exception("observations failed")
+
+    result = _get_session_id_from_trace(client, "t1")
+
+    assert result is None
