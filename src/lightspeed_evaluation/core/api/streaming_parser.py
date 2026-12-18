@@ -292,10 +292,14 @@ _RESPONSES_EVENT_HANDLERS: dict[
 # Public parse functions
 
 
-def parse_streaming_response(response: httpx.Response) -> dict[str, Any]:
-    """Parse a /streaming SSE response into a response dict with performance metrics."""
+def parse_streaming_response(
+    response: httpx.Response,
+    on_approval_required: Optional[Callable[[str], None]] = None,
+) -> dict[str, Any]:
+    """Parse SSE events, resolving OLS approvals before reading further results."""
     ctx = StreamingContext()
     stream_completed = False
+    approved_ids: set[str] = set()
 
     for line in response.iter_lines():
         line = line.strip()
@@ -307,6 +311,21 @@ def parse_streaming_response(response: httpx.Response) -> dict[str, Any]:
             continue
 
         event, event_data = parsed_data
+
+        if event == "approval_required":
+            approval_id = (
+                event_data.get("approval_id") if isinstance(event_data, dict) else None
+            )
+            if not isinstance(approval_id, str) or not approval_id.strip():
+                raise ValueError("Invalid approval_required event: missing approval_id")
+            if on_approval_required is None:
+                raise ValueError(
+                    "OLS tool approval required; enable auto_approve explicitly"
+                )
+            if approval_id not in approved_ids:
+                on_approval_required(approval_id)
+                approved_ids.add(approval_id)
+            continue
 
         if event == "error" and "token" in event_data:
             error_message = event_data["token"]

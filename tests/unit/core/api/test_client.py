@@ -440,6 +440,16 @@ class TestAPIClientConfiguration:
 
         mock_http_client.close.assert_called_once()
 
+    def test_approval_policy_separates_cache(self, mocker: MockerFixture) -> None:
+        """Do not reuse unapproved responses for auto-approved evaluations."""
+        mocker.patch("lightspeed_evaluation.core.api.client.httpx.Client")
+        client = APIClient(APIConfig(cache_enabled=False))
+        request = client._prepare_request("Investigate")
+        without_approval = client._get_cache_key(request)
+        client.config.auto_approve = True
+        assert client._get_cache_key(request) != without_approval
+        client.close()
+
     def test_get_cache_key_generates_consistent_hash(
         self,
         basic_api_config_streaming_endpoint: APIConfig,
