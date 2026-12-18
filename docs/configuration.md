@@ -258,17 +258,33 @@ The client reads `approval_required` events from `/v1/streaming_query` and
 immediately posts `{"approval_id": "...", "approved": true}` to
 `/v1/tool-approvals/decision`, using the same authenticated HTTP client.
 The configured API version replaces `v1` for both endpoints. Repeated approval
-IDs within one stream are acknowledged only once. With auto-approval disabled,
-an approval event fails the evaluation immediately instead of waiting for the
-server's approval timeout. Streams without approval events behave as before.
+IDs within one stream are acknowledged only once. Streams without approval
+events behave as before.
+
+With auto-approval disabled, receiving a **structured `approval_required` event**
+fails the evaluation immediately. The client does not default to JSON in this
+mode: plain-text approval prompts are not recognized and can leave the client
+waiting until the server's approval timeout or an HTTP read timeout. To receive
+structured events with approval disabled, set these fields on the HTTP agent:
+
+```yaml
+endpoint_type: streaming
+auto_approve: false
+extra_request_params:
+  media_type: application/json
+```
 
 **This approves all requested tools, including writes and deletions**, subject
 to the user's existing server-side permissions. Use it only on evaluation
 systems where those operations are authorized. It does not bypass Kubernetes
 RBAC or change OLS approval policy. Approval transport/HTTP failures, including
 404 and 409, fail the request without replaying the conversation: a tool may
-already have executed. Approval-enabled responses use a separate cache key;
-disable API caching when testing real cluster mutations.
+already have executed. Approval-enabled cache keys use an
+`ols-auto-approve:true:` prefix outside the request hash, so query text cannot
+imitate the approval namespace. Ordinary cache keys are unchanged. If you tested
+an earlier revision that hashed the approval marker together with the query,
+clear or isolate that revision's API cache; old entries are not migrated.
+Disable API caching when testing real cluster mutations.
 
 OLS must expose the approval endpoint. The decision request must use the same
 identity as the stream and reach the process holding the pending approval.

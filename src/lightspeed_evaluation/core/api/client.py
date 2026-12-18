@@ -920,9 +920,10 @@ class APIClient:
                 parts.append(f"{key}={extra[key]}")
 
         str_request = ",".join(parts)
+        cache_key = hashlib.sha256(str_request.encode()).hexdigest()
         if self.config.auto_approve:
-            str_request = "ols-auto-approve:true\0" + str_request
-        return hashlib.sha256(str_request.encode()).hexdigest()
+            return "ols-auto-approve:true:" + cache_key
+        return cache_key
 
     def _add_response_to_cache(
         self, request: APIRequest, response: APIResponse

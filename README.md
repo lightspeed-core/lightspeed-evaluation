@@ -403,7 +403,7 @@ agents:
 
 - **Opt-in:** `auto_approve` defaults to `false` for HTTP agents and requires `endpoint_type: streaming`. Keep it at the agent level, or in `agents.default.agent_config` as a shared default—not inside `extra_request_params`.
 - **All tools:** enabling it approves every OLS tool request, **including writes and deletions**. It uses the same authenticated HTTP client as the query and does not bypass Kubernetes RBAC. Only enable it where those operations are authorized.
-- **Streaming format:** the client automatically requests `media_type: application/json`. Incompatible explicit formats or response content types fail immediately. If approval is disabled, receiving an approval event also fails immediately instead of waiting for a timeout.
+- **Streaming format:** with auto-approval enabled, the client automatically requests `media_type: application/json`; incompatible explicit formats or response content types fail immediately. With approval disabled, fail-fast applies only to structured `approval_required` events: explicitly set `extra_request_params.media_type: application/json` to receive them.
 - **No replay after approval failure:** approval HTTP/transport errors stop the request without retrying the conversation, because a tool may already have executed. Keep caching disabled when evaluating real mutations.
 
 See [OLS Chat streaming tool approvals](docs/configuration.md#ols-chat-streaming-tool-approvals) for the protocol, authentication/routing requirements, and local verification command. This option is separate from the AgenticRun driver's approval setting below.
