@@ -31,6 +31,10 @@ agents:
 
 The default agent list applies to every evaluation conversation unless a conversation's `agent` field selects a subset. Agent configurations can use any supported live driver, including `http_api` and `openshift_agentic_run`; see [OpenShift AgenticRun Evaluation](agentic_lightspeed_evaluation.md) for that driver’s setup.
 
+Use `agents.default.agent_config` for shared settings such as `timeout`. Explicit per-agent fields override these defaults; conversation-level `agent_config` overrides take highest priority. This precedence is preserved when configurations are serialized to repeated/parallel workers, including explicit `false` values.
+
+For OLS Chat streaming agents that require tool approval, see [automatic tool approval](configuration.md#ols-chat-streaming-tool-approvals). It is opt-in and approves all requested tools, including mutations.
+
 ## Evaluation data
 
 Each test case supplies a query and expected answer. Each agent API generates an actual response; `custom:answer_correctness` compares it with the expected answer.
@@ -85,3 +89,4 @@ Pairwise significance uses Fisher's exact test for aggregate PASS vs. non-PASS o
 - HTTP agent query caching is disabled for repetitions after first run; AgenticRun CR operations are not cached.
 - `pass@k` uses PASS/FAIL case results; ERROR/SKIPPED cases do not contribute to its denominator.
 - Parallel runs can overload APIs or host. Start sequentially; enable concurrency after checking capacity.
+- Worker processes do not isolate external cluster resources. If tools mutate resources, give each run isolated resources or run sequentially with state reset between runs; shared diagnostic resource names can cause interference between runs.

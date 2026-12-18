@@ -200,11 +200,17 @@ embedding:
 This section configures the inference API for generating the responses. It can be any Lightspeed-Core compatible API.
 Note that it can be easily integrated with other APIs with a minimal change.
 
+For named HTTP agents, put connection fields under `agents.<name>` with
+`type: http_api`; `agents.enabled` controls live execution. The table below
+also documents the legacy `api:` block. See the
+[HTTP API Agent example](../README.md#http-api-agent) for the named-agent layout.
+
 | Setting (api.) | Default | Description |
 |----------------|---------|-------------|
 | enabled | `"true"` |  Enable/disable API calls |
 | api_base | `"http://localhost:8080"` | Base API URL |
 | endpoint_type | `"streaming"` | Endpoint type: `streaming`, `query`, `responses`, `infer`, or `sca_stream` |
+| auto_approve | `false` | Automatically approve every OLS tool approval request; requires `endpoint_type: streaming` |
 | timeout | `300` | API request timeout in seconds  |
 | provider | `"openai"` | LLM provider for API queries (optional) |
 | model | `"gpt-4o-mini"` | Model to use for API queries (optional) |
@@ -214,6 +220,87 @@ Note that it can be easily integrated with other APIs with a minimal change.
 | cache_enabled | `true` | Is API cache enabled? (_deprecated - use `core.cache_enabled`_) |
 | mcp_headers | `null` | MCP headers configuration for authentication (see below) |
 | num_retries | `3` | Additional attempts for API calls on connection failures and 429/502/503/504 responses. Read timeouts are not retried |
+
+### OLS Chat streaming tool approvals
+
+For an OLS Chat evaluation that must execute tools requiring approval:
+
+```yaml
+core:
+  cache_enabled: false
+agents:
+  enabled: true
+  default:
+    agent: [ols-chat]
+  ols-chat:
+    type: http_api
+    api_base: https://localhost:8443
+    endpoint_type: streaming
+    auto_approve: true
+    extra_request_params:
+      mode: troubleshooting
+```
+
+`auto_approve` is also supported in the legacy `api:` block. It defaults to
+`false` for HTTP agents and is independent of AgenticRun's approval setting.
+It can also be set in `agents.default.agent_config` as a shared fallback;
+an explicit per-agent value takes precedence, including across repeated and
+parallel runs. It is a local client option, not an `extra_request_params` field
+sent to OLS.
+
+With auto-approval enabled, the client defaults the request's `media_type` to
+`application/json`: OLS otherwise returns plain text that cannot be parsed as
+approval events. An incompatible explicit format, including a per-turn override,
+fails before sending the request. A non-structured response content type also
+fails immediately, without waiting for an approval timeout.
+
+The client reads `approval_required` events from `/v1/streaming_query` and
+immediately posts `{"approval_id": "...", "approved": true}` to
+`/v1/tool-approvals/decision`, using the same authenticated HTTP client.
+The configured API version replaces `v1` for both endpoints. Repeated approval
+IDs within one stream are acknowledged only once. Streams without approval
+events behave as before.
+
+With auto-approval disabled, receiving a **structured `approval_required` event**
+fails the evaluation immediately. The client does not default to JSON in this
+mode: plain-text approval prompts are not recognized and can leave the client
+waiting until the server's approval timeout or an HTTP read timeout. To receive
+structured events with approval disabled, set these fields on the HTTP agent:
+
+```yaml
+endpoint_type: streaming
+auto_approve: false
+extra_request_params:
+  media_type: application/json
+```
+
+**This approves all requested tools, including writes and deletions**, subject
+to the user's existing server-side permissions. Use it only on evaluation
+systems where those operations are authorized. It does not bypass Kubernetes
+RBAC or change OLS approval policy. Approval transport/HTTP failures, including
+404 and 409, fail the request without replaying the conversation: a tool may
+already have executed. Approval-enabled cache keys use an
+`ols-auto-approve:true:` prefix outside the request hash, so query text cannot
+imitate the approval namespace. Ordinary cache keys are unchanged. If you tested
+an earlier revision that hashed the approval marker together with the query,
+clear or isolate that revision's API cache; old entries are not migrated.
+Disable API caching when testing real cluster mutations.
+
+OLS must expose the approval endpoint. The decision request must use the same
+identity as the stream and reach the process holding the pending approval.
+OLS versions with an in-memory approval store require suitable routing when
+using multiple replicas/workers; a shared client alone does not ensure this.
+
+Before testing a live deployment, run the local approval checks:
+
+```bash
+uv run pytest tests/unit/core/api/test_tool_approval*.py \
+  tests/unit/pipeline/behavioral/test_orchestrator.py -q
+```
+
+These include a loopback HTTP server that pauses each stream until an approval
+POST arrives, including three concurrent worker processes. They require neither
+a cluster nor LLM credentials and cover the worker-config-to-driver path.
 
 ### MCP Server Authentication
 

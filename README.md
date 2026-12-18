@@ -14,6 +14,7 @@ An evaluation framework for LLM-powered applications — evaluating responses, c
 - **LLM Provider Flexibility**: OpenAI, Watsonx, Gemini, vLLM and others
 - **Panel of Judges**: Use multiple LLMs as judges to reduce bias and improve evaluation accuracy with configurable aggregation strategies
 - **API Integration**: Direct integration with external API for live data generation (if enabled)
+- **OLS Chat Tool Approval**: Opt-in `auto_approve: true` for streaming tool requests, including mutating tools. See [configuration and safety requirements](docs/configuration.md#ols-chat-streaming-tool-approvals).
 - **Agentic Lightspeed Evaluation**: Support for Agentic Lightspeed evaluation via AgenticRun CRD workflow
 - **Setup/Cleanup Scripts**: Support for running setup and cleanup scripts before/after each conversation evaluation (applicable when API is enabled)
 - **Token Usage Tracking**: Track input/output tokens for both API calls and Judge LLM evaluations (per-judge tracking for panel mode)
@@ -372,25 +373,42 @@ The `agents:` block in `system.yaml` is a generic configuration layer for agent-
 **Config Resolution:** Agent configuration follows a 3-level priority chain (per-key merge):
 
 ```
-eval_data.agent_config  >  agents.<name> typed fields  >  default.agent_config
-(highest priority)         (agent definition)              (fallback for unset fields)
+eval_data.agent_config  >  agents.<name> explicit fields  >  agents.default.agent_config
+(highest priority)         (agent definition)                 (fallback for unset fields)
 ```
 
-**Example — HTTP API agent:**
+Only explicitly configured agent fields override shared defaults, including across repeated and parallel runs. For example, an explicit `auto_approve: false` overrides a shared `true` value.
+
+#### HTTP API Agent
+
+Use `type: http_api` to generate responses through a live HTTP API. The following OLS Chat example opts into automatic tool approval:
+
 ```yaml
+core:
+  cache_enabled: false
 agents:
   enabled: true
   default:
-    agent: ols_api
+    agent: [ols_api]
   ols_api:
     type: http_api
-    api_base: http://localhost:8080
+    api_base: https://localhost:8443
     endpoint_type: streaming
     provider: openai
     model: gpt-4o
+    auto_approve: true
+    extra_request_params:
+      mode: troubleshooting
 ```
 
-**Example — OpenshiftAgenticRun CRD agent:**
+- **Opt-in:** `auto_approve` defaults to `false` for HTTP agents and requires `endpoint_type: streaming`. Keep it at the agent level, or in `agents.default.agent_config` as a shared default—not inside `extra_request_params`.
+- **All tools:** enabling it approves every OLS tool request, **including writes and deletions**. It uses the same authenticated HTTP client as the query and does not bypass Kubernetes RBAC. Only enable it where those operations are authorized.
+- **Streaming format:** with auto-approval enabled, the client automatically requests `media_type: application/json`; incompatible explicit formats or response content types fail immediately. With approval disabled, fail-fast applies only to structured `approval_required` events: explicitly set `extra_request_params.media_type: application/json` to receive them.
+- **No replay after approval failure:** approval HTTP/transport errors stop the request without retrying the conversation, because a tool may already have executed. Keep caching disabled when evaluating real mutations.
+
+See [OLS Chat streaming tool approvals](docs/configuration.md#ols-chat-streaming-tool-approvals) for the protocol, authentication/routing requirements, and local verification command. This option is separate from the AgenticRun driver's approval setting below.
+
+#### OpenShift AgenticRun Agent
 ```yaml
 agents:
   enabled: true
