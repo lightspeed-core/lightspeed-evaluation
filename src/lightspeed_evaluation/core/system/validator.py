@@ -25,6 +25,30 @@ METRIC_REQUIREMENTS = {
         "required_fields": ["response"],
         "description": "requires 'response' field",
     },
+    "ragas:factual_correctness": {
+        "required_fields": ["response", "expected_response"],
+        "description": "requires 'response' and 'expected_response' fields",
+    },
+    "ragas:quoted_spans_alignment": {
+        "required_fields": ["response", "contexts"],
+        "description": "requires 'response' and 'contexts' fields",
+    },
+    "deepeval:answer_relevancy": {
+        "required_fields": ["response"],
+        "description": "requires 'response' field",
+    },
+    "deepeval:faithfulness": {
+        "required_fields": ["response", "contexts"],
+        "description": "requires 'response' and 'contexts' fields",
+    },
+    "deepeval:faithfulness_penalize_ambiguous": {
+        "required_fields": ["response", "contexts"],
+        "description": "requires 'response' and 'contexts' fields",
+    },
+    "deepeval:prompt_alignment": {
+        "required_fields": ["response"],
+        "description": "requires 'response' field",
+    },
     "ragas:context_recall": {
         "required_fields": ["response", "contexts", "expected_response"],
         "description": "requires 'response', 'contexts', and 'expected_response' fields",
