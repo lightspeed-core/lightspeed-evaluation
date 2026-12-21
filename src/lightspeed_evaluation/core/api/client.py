@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any, Optional, cast
@@ -22,8 +23,9 @@ from tenacity import (
 from lightspeed_evaluation.core.api.sca_parser import (
     SCAStreamResult,
     enrich_from_trace,
-    extract_citation_contexts,
+    has_kb_search,
     read_sca_stream,
+    resolve_sca_contexts,
 )
 from lightspeed_evaluation.core.api.streaming_parser import (
     parse_responses_streaming,
@@ -38,6 +40,12 @@ from lightspeed_evaluation.core.models.agents import HttpApiAgentConfig
 from lightspeed_evaluation.core.system.exceptions import APIError
 
 logger = logging.getLogger(__name__)
+
+# Trace observations are ingested asynchronously by the SCA backend, so they may
+# not be queryable the moment the stream ends. Delays (seconds) between re-fetches
+# when search_knowledge_base ran but the trace API returned nothing. About 30s in
+# total: ~7s was not enough under concurrent load (12% of turns lost contexts).
+SCA_TRACE_RETRY_DELAYS: tuple[float, ...] = (1.0, 2.0, 4.0, 8.0, 15.0)
 
 
 class _ToolApprovalError(APIError):
@@ -770,11 +778,11 @@ class APIClient:
                     "Multi-turn follow-up is not possible for this response."
                 )
             # Enrich tool calls with search_knowledge_base args from trace API
-            observations = self._fetch_trace_observations(
-                stream_result.trace_id, conversation_id
+            observations = self._fetch_trace_observations_until_ready(
+                stream_result, conversation_id
             )
             enrich_from_trace(stream_result, observations)
-            contexts = extract_citation_contexts(stream_result.chat_widgets)
+            contexts = resolve_sca_contexts(stream_result, conversation_id)
             return APIResponse(
                 response=stream_result.text.strip(),
                 conversation_id=conversation_id,
@@ -805,6 +813,43 @@ class APIClient:
             payload["pcm_session_id"] = extra["pcm_session_id"]
 
         return payload
+
+    def _fetch_trace_observations_until_ready(
+        self,
+        stream_result: SCAStreamResult,
+        conversation_id: str,
+    ) -> list[dict[str, Any]]:
+        """Fetch trace observations, re-fetching while they are not yet ingested.
+
+        Only re-fetches when search_knowledge_base ran (so observations are
+        expected) and the trace API returned none, backing off per
+        ``SCA_TRACE_RETRY_DELAYS``.
+
+        Returns:
+            List of observation dicts, or empty list if none became available.
+        """
+        observations = self._fetch_trace_observations(
+            stream_result.trace_id, conversation_id
+        )
+        if observations or not has_kb_search(stream_result.tool_calls):
+            return observations
+
+        for attempt, delay in enumerate(SCA_TRACE_RETRY_DELAYS, start=1):
+            logger.info(
+                "Trace observations not available yet for conversation %s; "
+                "re-fetching in %.1fs (attempt %d/%d)",
+                conversation_id,
+                delay,
+                attempt,
+                len(SCA_TRACE_RETRY_DELAYS),
+            )
+            time.sleep(delay)
+            observations = self._fetch_trace_observations(
+                stream_result.trace_id, conversation_id
+            )
+            if observations:
+                return observations
+        return observations
 
     def _fetch_trace_observations(
         self,

@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -11,6 +12,21 @@ import httpx
 from lightspeed_evaluation.core.system.exceptions import APIError
 
 logger = logging.getLogger(__name__)
+
+KB_SEARCH_TOOL = "search_knowledge_base"
+
+# search_knowledge_base output text looks like:
+#   "Found 3 relevant article(s):\n\n"
+#   "1. [Article title](https://access.redhat.com/kb/123)\n<article text>..."
+# The tool result also lists the same articles as structured data in
+# result.update.troubleshoot.citation_sources ({title, source_url, score, ...}),
+# which is used to identify articles; the text is only split at their headers.
+# Header line: number, Markdown link to the article and nothing after it. The
+# title match is greedy so titles containing brackets ("[Satellite 6] ...") work.
+_ARTICLE_HEADER = re.compile(
+    r"^\d+\.\s+\[.*\]\((?P<url>[^)\s]+)\)[ \t]*$", re.MULTILINE
+)
+_FOUND_COUNT = re.compile(r"Found (\d+) relevant article", re.IGNORECASE)
 
 
 @dataclass
@@ -152,6 +168,163 @@ def extract_citation_contexts(chat_widgets: dict[str, Any]) -> list[str]:
             if url:
                 contexts.append(url)
     return contexts
+
+
+def has_kb_search(tool_calls: list[list[dict[str, Any]]]) -> bool:
+    """Return True if any tool call is a search_knowledge_base call."""
+    return any(
+        isinstance(tc, dict) and tc.get("tool_name") == KB_SEARCH_TOOL
+        for seq in tool_calls
+        for tc in seq
+    )
+
+
+def _kb_result_texts(result: Any) -> list[str]:
+    """Return the text payloads of a search_knowledge_base result."""
+    if isinstance(result, str):
+        return [result]
+    if not isinstance(result, dict):
+        return []
+    update = result.get("update")
+    messages = update.get("messages") if isinstance(update, dict) else None
+    if not isinstance(messages, list):
+        return []
+    return [
+        msg["content"]
+        for msg in messages
+        if isinstance(msg, dict) and isinstance(msg.get("content"), str)
+    ]
+
+
+def _citation_source_urls(result: Any) -> list[str]:
+    """Return article URLs from a search result's structured citation_sources.
+
+    Returns an empty list when the result has no citation_sources (e.g. a
+    plain-string result or a declined search).
+    """
+    if not isinstance(result, dict):
+        return []
+    update = result.get("update")
+    state = update.get("troubleshoot") if isinstance(update, dict) else None
+    sources = state.get("citation_sources") if isinstance(state, dict) else None
+    if not isinstance(sources, list):
+        return []
+    return [
+        src["source_url"]
+        for src in sources
+        if isinstance(src, dict)
+        and isinstance(src.get("source_url"), str)
+        and src["source_url"]
+    ]
+
+
+def _split_articles(text: str, known_urls: list[str]) -> list[tuple[str, str]]:
+    """Split search output text into ``(url, article_text)`` pairs.
+
+    An article starts at a header line (``N. [Title](url)``) and runs until
+    the next header. When ``known_urls`` (from citation_sources) is given,
+    only headers linking to one of those URLs count, so numbered links inside
+    an article body never start a new article. Without it, any header line
+    counts. Each URL starts at most one article.
+    """
+    allowed = set(known_urls)
+    headers: list[tuple[int, str]] = []
+    for match in _ARTICLE_HEADER.finditer(text):
+        url = match.group("url")
+        if (allowed and url not in allowed) or any(url == u for _, u in headers):
+            continue
+        headers.append((match.start(), url))
+
+    ends = [start for start, _ in headers[1:]] + [len(text)]
+    return [(url, text[start:end].strip()) for (start, url), end in zip(headers, ends)]
+
+
+def _warn_on_count_mismatch(
+    text: str, articles: list[tuple[str, str]], known_urls: list[str]
+) -> None:
+    """Log a warning when parsed articles disagree with what the output declares.
+
+    Compares against the "Found N relevant article(s)" line and the
+    citation_sources list, so a change in SCA's output format is reported
+    instead of silently producing fewer contexts.
+    """
+    found = _FOUND_COUNT.search(text)
+    expected = [int(found.group(1))] if found else []
+    if known_urls:
+        expected.append(len(known_urls))
+    if any(count != len(articles) for count in expected):
+        logger.warning(
+            "SCA search output declares %s article(s) but %d were parsed; "
+            "the search_knowledge_base output format may have changed",
+            "/".join(str(count) for count in expected),
+            len(articles),
+        )
+
+
+def extract_kb_article_contexts(tool_calls: list[list[dict[str, Any]]]) -> list[str]:
+    """Extract retrieved article text from search_knowledge_base results.
+
+    Articles are identified by the structured ``citation_sources`` in each
+    search result when present, falling back to header lines in the output
+    text. Each article becomes one context string (title line with URL,
+    followed by the article text). Articles returned by more than one search
+    are de-duplicated by URL. Non-article output such as "Search limit
+    reached" messages is ignored.
+
+    Args:
+        tool_calls: Tool call sequences, enriched with trace results.
+
+    Returns:
+        Article context strings in retrieval order; empty if none found.
+    """
+    contexts: list[str] = []
+    seen: set[str] = set()
+    for seq in tool_calls:
+        for tc in seq:
+            if not isinstance(tc, dict) or tc.get("tool_name") != KB_SEARCH_TOOL:
+                continue
+            known_urls = _citation_source_urls(tc.get("result"))
+            for text in _kb_result_texts(tc.get("result")):
+                articles = _split_articles(text, known_urls)
+                _warn_on_count_mismatch(text, articles, known_urls)
+                for url, article in articles:
+                    if url not in seen:
+                        seen.add(url)
+                        contexts.append(article)
+    return contexts
+
+
+def resolve_sca_contexts(
+    stream_result: SCAStreamResult, conversation_id: str
+) -> list[str]:
+    """Choose the contexts to report for an SCA turn.
+
+    Priority:
+    1. Article text from search_knowledge_base results (trace API).
+    2. If search_knowledge_base ran but no article text is available
+       (e.g. the trace API failed), return no contexts so context-based
+       metrics report missing data instead of scoring against URLs.
+    3. Otherwise fall back to citation URLs from chat widgets.
+
+    Args:
+        stream_result: Parsed SCA stream, already enriched from the trace API.
+        conversation_id: Conversation ID, used for logging.
+
+    Returns:
+        List of context strings.
+    """
+    article_contexts = extract_kb_article_contexts(stream_result.tool_calls)
+    if article_contexts:
+        return article_contexts
+    if has_kb_search(stream_result.tool_calls):
+        logger.warning(
+            "search_knowledge_base ran but no article text is available for "
+            "conversation %s (trace API returned no results); contexts left "
+            "empty so context-based metrics are not scored against citation URLs",
+            conversation_id,
+        )
+        return []
+    return extract_citation_contexts(stream_result.chat_widgets)
 
 
 def enrich_from_trace(

@@ -271,6 +271,16 @@ changing request formats or cache keys; an unset value does not trigger this war
 Set `auto_approve` per agent (`agents.<name>.auto_approve`) or per conversation
 (`agent_config.auto_approve` in the evaluation data). 
 
+### SCA stream endpoint (`sca_stream`)
+
+The SCA stream doesn't include tool output, so after each reply the framework fetches the turn's tool results from the SCA trace API (`/api/<version>/traces`). It uses them to fill in the tool-call arguments and the turn's `contexts`:
+
+- **Contexts are the retrieved article text.** Each article returned by `search_knowledge_base` becomes one context, in search rank order (`1. [Title](url)` followed by the article text). An article returned by more than one search in the same turn appears once. Context-based metrics (e.g. `ragas:faithfulness`) therefore judge the response against the text the agent actually retrieved.
+- **Articles are identified from structured data.** Each search result lists its articles in `citation_sources` (title, URL, score), and the output text is split only at the headers of those articles, so titles containing brackets and numbered links inside an article body are handled correctly. If `citation_sources` is missing, header lines in the text are used instead. A warning is logged when the number of parsed articles doesn't match the output's "Found N relevant article(s)" line or `citation_sources`, which usually means SCA's output format has changed.
+- **Late results are re-fetched.** SCA saves trace results asynchronously, so if a search ran but the trace API returns nothing yet, the framework retries with backoff (1, 2, 4, 8 and 15 seconds).
+- **No text means no contexts.** If a search ran but no article text arrives after the retries, `contexts` is left empty and a warning is logged. Context-based metrics then report missing data instead of scoring against URLs.
+- **Citation URLs are a fallback.** If no search ran, `contexts` falls back to the citation URLs from the reply's `chat_widgets`.
+
 ### MCP Server Authentication
 
 The framework supports two methods for MCP server authentication:
