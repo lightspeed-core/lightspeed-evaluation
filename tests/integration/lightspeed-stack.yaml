@@ -1,26 +1,109 @@
+# Single-file (unified) Lightspeed Core configuration: the former run.yaml lives under
+# ogx.config.native_override. Produced with lightspeed-stack --migrate-config from the
+# previous lightspeed-stack.yaml + run.yaml pair.
+authentication:
+  module: noop
 name: Lightspeed Core Service (LCS)
+ogx:
+  api_key: xyzzy
+  config:
+    baseline: empty
+    native_override:
+      apis:
+        - responses
+        - conversations
+        - inference
+        - files
+        - tool_runtime
+        - vector_io
+      distro_name: starter
+      providers:
+        files:
+          - config:
+              metadata_store:
+                backend: sql_default
+                table_name: files_metadata
+              storage_dir: ~/.llama/storage/files
+            provider_id: meta-reference-files
+            provider_type: inline::localfs
+        inference:
+          - config:
+              allowed_models:
+                - ${env.E2E_OPENAI_MODEL:=gpt-4o-mini}
+              api_key: ${env.OPENAI_API_KEY}
+            provider_id: openai
+            provider_type: remote::openai
+          - config: {}
+            provider_id: sentence-transformers
+            provider_type: inline::sentence-transformers
+        responses:
+          - config:
+              persistence:
+                responses:
+                  backend: sql_default
+                  table_name: agents_responses
+            provider_id: builtin
+            provider_type: inline::builtin
+        tool_runtime:
+          - config: {}
+            provider_id: model-context-protocol
+            provider_type: remote::model-context-protocol
+        vector_io:
+          - config:
+              persistence:
+                backend: kv_default
+                namespace: vector_io::faiss
+            provider_id: faiss
+            provider_type: inline::faiss
+      registered_resources:
+        models:
+          - metadata:
+              embedding_dimension: 768
+            model_id: all-mpnet-base-v2
+            model_type: embedding
+            provider_id: sentence-transformers
+            provider_model_id: sentence-transformers/all-mpnet-base-v2
+        vector_stores: []
+      server:
+        port: 8321
+      storage:
+        backends:
+          kv_default:
+            db_path: ${env.KV_STORE_PATH:=~/.llama/storage/kv_store.db}
+            type: kv_sqlite
+          sql_default:
+            db_path: ${env.SQL_STORE_PATH:=~/.llama/storage/sql_store.db}
+            type: sql_sqlite
+        stores:
+          conversations:
+            backend: sql_default
+            table_name: openai_conversations
+          inference:
+            backend: sql_default
+            table_name: inference_store
+          metadata:
+            backend: kv_default
+            namespace: registry
+          prompts:
+            backend: sql_default
+            table_name: prompts
+      vector_stores:
+        default_embedding_model:
+          model_id: all-mpnet-base-v2
+          provider_id: sentence-transformers
+        default_provider_id: faiss
+      version: 2
+  url: http://localhost:8321
+  use_as_library_client: true
 service:
+  access_log: true
+  auth_enabled: false
+  color_log: true
   host: 0.0.0.0
   port: 8080
-  auth_enabled: false
   workers: 1
-  color_log: true
-  access_log: true
-llama_stack:
-  # Uses a remote llama-stack service
-  # The instance would have already been started with a llama-stack-run.yaml file
-  # use_as_library_client: false
-
-  # Alternative for "as library use"
-  use_as_library_client: true
-  library_client_config_path: /app-root/run.yaml
-  url: http://localhost:8321
-  api_key: xyzzy
 user_data_collection:
   feedback_enabled: false
-  feedback_storage: "/tmp/data/feedback"
+  feedback_storage: /tmp/data/feedback
   transcripts_enabled: false
-  transcripts_storage: "/tmp/data/transcripts"
-
-authentication:
-  module: "noop"
+  transcripts_storage: /tmp/data/transcripts

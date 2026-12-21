@@ -80,7 +80,6 @@ jobs:
             --name $LSC_IMAGE_NAME \
             -p 8080:8080 \
             -v $(pwd)/tests/integration/lightspeed-stack.yaml:/app-root/lightspeed-stack.yaml:z \
-            -v $(pwd)/tests/integration/run.yaml:/app-root/run.yaml:z \
             -e OPENAI_API_KEY="${OPENAI_API_KEY}" \
             -e OTEL_ANONYMIZATION_SECRET="${OTEL_ANONYMIZATION_SECRET}" \
             --detach \
