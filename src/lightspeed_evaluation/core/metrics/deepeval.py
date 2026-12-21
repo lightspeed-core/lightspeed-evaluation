@@ -3,6 +3,7 @@
 This module provides integration with DeepEval metrics including:
 1. Standard DeepEval metrics (conversation completeness, relevancy, knowledge retention)
 2. GEval integration for configurable custom evaluation criteria
+3. Turn-level DeepEval metrics (answer relevancy, faithfulness, prompt alignment)
 """
 
 import logging
@@ -10,11 +11,14 @@ from typing import Any, Optional
 
 import litellm
 from deepeval.metrics import (
+    AnswerRelevancyMetric,
     ConversationCompletenessMetric,
+    FaithfulnessMetric,
     KnowledgeRetentionMetric,
+    PromptAlignmentMetric,
     TurnRelevancyMetric,
 )
-from deepeval.test_case import ConversationalTestCase
+from deepeval.test_case import ConversationalTestCase, LLMTestCase
 from deepeval.test_case import Turn as DeepEvalTurn
 from litellm.caching.caching import Cache
 from litellm.types.caching import LiteLLMCacheType
@@ -23,10 +27,12 @@ from lightspeed_evaluation.core.llm.deepeval import DeepEvalLLMManager
 from lightspeed_evaluation.core.llm.litellm_patch import litellm_state_lock
 from lightspeed_evaluation.core.llm.manager import LLMManager
 from lightspeed_evaluation.core.metrics.geval import GEvalHandler
-from lightspeed_evaluation.core.metrics.manager import MetricManager
+from lightspeed_evaluation.core.metrics.manager import MetricLevel, MetricManager
 from lightspeed_evaluation.core.models import EvaluationScope, TurnData
 
 logger = logging.getLogger(__name__)
+
+_FAITHFULNESS_PENALIZE_ID = "deepeval:faithfulness_penalize_ambiguous"
 
 
 class DeepEvalMetrics:  # pylint: disable=too-few-public-methods
@@ -69,6 +75,7 @@ class DeepEvalMetrics:  # pylint: disable=too-few-public-methods
             metric_manager=metric_manager,
         )
 
+        self.metric_manager = metric_manager
         self.last_verbose_logs: str | None = None
 
         # Standard DeepEval metrics routing
@@ -76,6 +83,12 @@ class DeepEvalMetrics:  # pylint: disable=too-few-public-methods
             "conversation_completeness": self._evaluate_conversation_completeness,
             "conversation_relevancy": self._evaluate_conversation_relevancy,
             "knowledge_retention": self._evaluate_knowledge_retention,
+            "answer_relevancy": self._evaluate_answer_relevancy,
+            "faithfulness": self._evaluate_faithfulness,
+            "faithfulness_penalize_ambiguous": (
+                self._evaluate_faithfulness_penalize_ambiguous
+            ),
+            "prompt_alignment": self._evaluate_prompt_alignment,
         }
 
     def _build_conversational_test_case(self, conv_data: Any) -> ConversationalTestCase:
@@ -220,3 +233,150 @@ class DeepEvalMetrics:  # pylint: disable=too-few-public-methods
         metric = KnowledgeRetentionMetric(model=self.llm_manager.get_llm())
 
         return self._evaluate_metric(metric, test_case)
+
+    # ------------------------------------------------------------------
+    # Turn-level metrics
+    # ------------------------------------------------------------------
+
+    def _get_metric_options(
+        self, metric_identifier: str, conv_data: Any, turn_data: Optional[TurnData]
+    ) -> dict[str, Any]:
+        """Return merged metric metadata (system defaults + turn overrides)."""
+        return (
+            self.metric_manager.get_metric_metadata(
+                metric_identifier=metric_identifier,
+                level=MetricLevel.TURN,
+                conv_data=conv_data,
+                turn_data=turn_data,
+            )
+            or {}
+        )
+
+    @staticmethod
+    def _build_llm_test_case(turn_data: TurnData) -> LLMTestCase:
+        """Build a single-turn LLMTestCase from turn data."""
+        retrieval_context = [
+            ctx.get("content", str(ctx)) if isinstance(ctx, dict) else str(ctx)
+            for ctx in turn_data.contexts or []
+        ]
+        return LLMTestCase(
+            input=turn_data.query or "",
+            actual_output=turn_data.response or "",
+            retrieval_context=retrieval_context or None,
+        )
+
+    def _evaluate_answer_relevancy(
+        self,
+        _conv_data: Any,
+        _turn_idx: Optional[int],
+        turn_data: Optional[TurnData],
+        is_conversation: bool,
+    ) -> tuple[Optional[float], str]:
+        """Evaluate answer relevancy using DeepEval AnswerRelevancyMetric."""
+        if is_conversation:
+            return None, "Answer relevancy is a turn-level metric"
+        if turn_data is None:
+            return None, "TurnData is required for answer relevancy"
+
+        metric = AnswerRelevancyMetric(model=self.llm_manager.get_llm())
+        return self._evaluate_metric(metric, self._build_llm_test_case(turn_data))
+
+    def _evaluate_faithfulness(
+        self,
+        conv_data: Any,
+        _turn_idx: Optional[int],
+        turn_data: Optional[TurnData],
+        is_conversation: bool,
+    ) -> tuple[Optional[float], str]:
+        """Evaluate faithfulness using DeepEval FaithfulnessMetric.
+
+        ``penalize_ambiguous_claims`` (default False) and
+        ``truths_extraction_limit`` are read from metric metadata.
+        """
+        return self._run_faithfulness(
+            "deepeval:faithfulness",
+            conv_data,
+            turn_data,
+            is_conversation,
+        )
+
+    def _evaluate_faithfulness_penalize_ambiguous(
+        self,
+        conv_data: Any,
+        _turn_idx: Optional[int],
+        turn_data: Optional[TurnData],
+        is_conversation: bool,
+    ) -> tuple[Optional[float], str]:
+        """Evaluate DeepEval faithfulness with ambiguous claims penalized.
+
+        Same as ``deepeval:faithfulness`` but ``penalize_ambiguous_claims``
+        defaults to True, so both variants can run on the same turn.
+        """
+        return self._run_faithfulness(
+            _FAITHFULNESS_PENALIZE_ID,
+            conv_data,
+            turn_data,
+            is_conversation,
+        )
+
+    def _run_faithfulness(
+        self,
+        metric_identifier: str,
+        conv_data: Any,
+        turn_data: Optional[TurnData],
+        is_conversation: bool,
+    ) -> tuple[Optional[float], str]:
+        """Shared implementation for the DeepEval faithfulness variants.
+
+        ``penalize_ambiguous_claims`` defaults to True only for the
+        ``faithfulness_penalize_ambiguous`` variant; metadata can override it.
+        """
+        if is_conversation:
+            return None, "Faithfulness is a turn-level metric"
+        if turn_data is None:
+            return None, "TurnData is required for faithfulness"
+
+        options = self._get_metric_options(metric_identifier, conv_data, turn_data)
+        default_penalize_ambiguous = metric_identifier == _FAITHFULNESS_PENALIZE_ID
+        metric = FaithfulnessMetric(
+            model=self.llm_manager.get_llm(),
+            penalize_ambiguous_claims=options.get(
+                "penalize_ambiguous_claims", default_penalize_ambiguous
+            ),
+            truths_extraction_limit=options.get("truths_extraction_limit"),
+        )
+        return self._evaluate_metric(metric, self._build_llm_test_case(turn_data))
+
+    def _evaluate_prompt_alignment(
+        self,
+        conv_data: Any,
+        _turn_idx: Optional[int],
+        turn_data: Optional[TurnData],
+        is_conversation: bool,
+    ) -> tuple[Optional[float], str]:
+        """Evaluate prompt alignment using DeepEval PromptAlignmentMetric.
+
+        Requires a non-empty ``prompt_instructions`` list in metric metadata
+        (system config or turn_metrics_metadata).
+        """
+        if is_conversation:
+            return None, "Prompt alignment is a turn-level metric"
+        if turn_data is None:
+            return None, "TurnData is required for prompt alignment"
+
+        options = self._get_metric_options(
+            "deepeval:prompt_alignment", conv_data, turn_data
+        )
+        instructions = options.get("prompt_instructions")
+        if not instructions or not isinstance(instructions, list):
+            return (
+                None,
+                "Prompt alignment requires a non-empty 'prompt_instructions' "
+                "list in metric metadata",
+            )
+
+        metric = PromptAlignmentMetric(
+            prompt_instructions=[str(i) for i in instructions],
+            model=self.llm_manager.get_llm(),
+        )
+        return self._evaluate_metric(metric, self._build_llm_test_case(turn_data))

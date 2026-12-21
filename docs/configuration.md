@@ -370,6 +370,28 @@ metrics_metadata:
       description: "How completely the conversation addresses user intentions"
 ```
 
+### Metric-specific options
+Some metrics read extra options from their metadata. Set them in `system.yaml` or override per turn with `turn_metrics_metadata`.
+
+| Metric | Option | Default | Description |
+|--------|--------|---------|-------------|
+| `ragas:factual_correctness` | `mode` | `f1` | `precision`, `recall`, or `f1` |
+| | `atomicity` / `coverage` | `low` | `low` or `high` claim decomposition |
+| `ragas:quoted_spans_alignment` | `casefold` | `true` | Case-insensitive span matching |
+| | `min_span_words` | `3` | Ignore shorter quoted spans |
+| `deepeval:faithfulness` | `penalize_ambiguous_claims` | `false` | Count ambiguous claims as unfaithful |
+| `deepeval:faithfulness_penalize_ambiguous` | `penalize_ambiguous_claims` | `true` | Same metric, penalizing by default |
+| `deepeval:faithfulness*` | `truths_extraction_limit` | none | Cap truths extracted from contexts |
+| `deepeval:prompt_alignment` | `prompt_instructions` | **required** | List of instructions the response must follow |
+
+```yaml
+turn_metrics_metadata:
+  "deepeval:prompt_alignment":
+    prompt_instructions:
+      - "Respond in English."
+      - "Cite a Red Hat source for technical guidance."
+```
+
 ## Quality Score
 
 Compute an aggregated quality score from selected metrics using weighted averaging.

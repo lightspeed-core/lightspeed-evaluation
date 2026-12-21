@@ -1,13 +1,14 @@
 """Unit tests for RagasMetrics."""
 
 import concurrent.futures
+from typing import Any
 
 import pytest
 from pytest_mock import MockerFixture
 
 from lightspeed_evaluation.core.embedding.manager import EmbeddingError
 from lightspeed_evaluation.core.metrics.ragas import RagasMetrics
-from lightspeed_evaluation.core.models import EvaluationScope
+from lightspeed_evaluation.core.models import EvaluationScope, TurnData
 from lightspeed_evaluation.core.system.exceptions import (
     ConfigurationError,
     EvaluationError,
@@ -112,3 +113,131 @@ class TestEvaluateExceptionHandling:
 
         assert score is None
         assert "Unsupported Ragas metric" in reason
+
+
+class TestFactualCorrectness:
+    """Tests for ragas:factual_correctness."""
+
+    def test_uses_mode_from_metadata(
+        self,
+        mock_ragas_deps: dict[str, Any],
+        turn_scope: EvaluationScope,
+        mocker: MockerFixture,
+    ) -> None:
+        """Mode/atomicity/coverage come from metric metadata."""
+        metric_manager = mocker.MagicMock()
+        metric_manager.get_metric_metadata.return_value = {
+            "mode": "recall",
+            "atomicity": "high",
+        }
+        metrics = RagasMetrics(**mock_ragas_deps, metric_manager=metric_manager)
+        mock_cls = mocker.patch(
+            "lightspeed_evaluation.core.metrics.ragas.FactualCorrectness"
+        )
+        mock_cls.return_value.score.return_value.value = 0.9
+
+        score, reason = metrics.evaluate(
+            "factual_correctness", mocker.MagicMock(), turn_scope
+        )
+
+        assert score == 0.9
+        assert "recall" in reason
+        kwargs = mock_cls.call_args.kwargs
+        assert kwargs["mode"] == "recall"
+        assert kwargs["atomicity"] == "high"
+        assert kwargs["coverage"] == "low"
+        mock_cls.return_value.score.assert_called_once_with(
+            response="A programming language.",
+            reference="A programming language.",
+        )
+
+    def test_defaults_without_metric_manager(
+        self,
+        ragas_metrics: RagasMetrics,
+        turn_scope: EvaluationScope,
+        mocker: MockerFixture,
+    ) -> None:
+        """Without a metric manager the library default mode (f1) is used."""
+        mock_cls = mocker.patch(
+            "lightspeed_evaluation.core.metrics.ragas.FactualCorrectness"
+        )
+        mock_cls.return_value.score.return_value.value = 1.2
+
+        score, _ = ragas_metrics.evaluate(
+            "factual_correctness", mocker.MagicMock(), turn_scope
+        )
+
+        assert score == 1.0  # clamped
+        assert mock_cls.call_args.kwargs["mode"] == "f1"
+
+    def test_conversation_level_rejected(
+        self, ragas_metrics: RagasMetrics, mocker: MockerFixture
+    ) -> None:
+        """Factual correctness is turn-level only."""
+        scope = EvaluationScope(turn_idx=None, turn_data=None, is_conversation=True)
+
+        score, reason = ragas_metrics.evaluate(
+            "factual_correctness", mocker.MagicMock(), scope
+        )
+
+        assert score is None
+        assert "turn-level" in reason
+
+
+class TestQuotedSpansAlignment:
+    """Tests for ragas:quoted_spans_alignment."""
+
+    def test_passes_contexts_and_options(
+        self,
+        mock_ragas_deps: dict[str, Any],
+        mocker: MockerFixture,
+    ) -> None:
+        """Contexts and options are forwarded to the Ragas metric."""
+        metric_manager = mocker.MagicMock()
+        metric_manager.get_metric_metadata.return_value = {"min_span_words": 5}
+        metrics = RagasMetrics(**mock_ragas_deps, metric_manager=metric_manager)
+        mock_cls = mocker.patch(
+            "lightspeed_evaluation.core.metrics.ragas.QuotedSpansAlignment"
+        )
+        mock_cls.return_value.score.return_value.value = 0.5
+        scope = EvaluationScope(
+            turn_idx=0,
+            turn_data=TurnData(
+                turn_id="t1",
+                query="q",
+                response='It says "restart the service now please".',
+                contexts=["restart the service now please"],
+            ),
+            is_conversation=False,
+        )
+
+        score, reason = metrics.evaluate(
+            "quoted_spans_alignment", mocker.MagicMock(), scope
+        )
+
+        assert score == 0.5
+        assert "quoted spans alignment" in reason
+        assert mock_cls.call_args.kwargs == {"casefold": True, "min_span_words": 5}
+        mock_cls.return_value.score.assert_called_once_with(
+            response='It says "restart the service now please".',
+            retrieved_contexts=["restart the service now please"],
+        )
+
+    def test_defaults_without_metric_manager(
+        self,
+        ragas_metrics: RagasMetrics,
+        turn_scope: EvaluationScope,
+        mocker: MockerFixture,
+    ) -> None:
+        """Without a metric manager the library defaults are used."""
+        mock_cls = mocker.patch(
+            "lightspeed_evaluation.core.metrics.ragas.QuotedSpansAlignment"
+        )
+        mock_cls.return_value.score.return_value.value = 1.0
+
+        score, _ = ragas_metrics.evaluate(
+            "quoted_spans_alignment", mocker.MagicMock(), turn_scope
+        )
+
+        assert score == 1.0
+        assert mock_cls.call_args.kwargs == {"casefold": True, "min_span_words": 3}

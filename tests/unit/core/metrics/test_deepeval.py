@@ -8,7 +8,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from lightspeed_evaluation.core.metrics.deepeval import DeepEvalMetrics
-from lightspeed_evaluation.core.models import EvaluationScope
+from lightspeed_evaluation.core.models import EvaluationScope, TurnData
 
 
 class TestDeepEvalMetrics:
@@ -258,3 +258,164 @@ def test_litellm_cache_hit_import_chain_resolves() -> None:
     if defer_check is None:
         pytest.skip("litellm version no longer has this cache-hit helper")
     assert defer_check(cached_result=object()) is False
+
+
+@pytest.fixture(name="rag_turn_scope")
+def rag_turn_scope_fixture() -> EvaluationScope:
+    """Turn-level scope with response and contexts."""
+    return EvaluationScope(
+        turn_idx=0,
+        turn_data=TurnData(
+            turn_id="t1",
+            query="How do I restart sshd?",
+            response="Run systemctl restart sshd.",
+            contexts=["Use systemctl restart sshd to restart the daemon."],
+        ),
+        is_conversation=False,
+    )
+
+
+class TestDeepEvalTurnLevelMetrics:
+    """Tests for turn-level DeepEval metrics."""
+
+    def test_answer_relevancy_builds_test_case(
+        self,
+        deepeval_metrics: DeepEvalMetrics,
+        rag_turn_scope: EvaluationScope,
+        mocker: MockerFixture,
+    ) -> None:
+        """Answer relevancy evaluates an LLMTestCase built from the turn."""
+        mock_cls = mocker.patch(
+            "lightspeed_evaluation.core.metrics.deepeval.AnswerRelevancyMetric"
+        )
+        mock_eval = mocker.patch.object(
+            deepeval_metrics, "_evaluate_metric", return_value=(0.9, "Relevant")
+        )
+
+        score, reason = deepeval_metrics.evaluate(
+            "answer_relevancy", mocker.MagicMock(), rag_turn_scope
+        )
+
+        assert (score, reason) == (0.9, "Relevant")
+        mock_cls.assert_called_once()
+        test_case = mock_eval.call_args.args[1]
+        assert test_case.input == "How do I restart sshd?"
+        assert test_case.actual_output == "Run systemctl restart sshd."
+        assert test_case.retrieval_context == [
+            "Use systemctl restart sshd to restart the daemon."
+        ]
+
+    @pytest.mark.parametrize(
+        "case",
+        [
+            ("faithfulness", {}, False),
+            ("faithfulness", {"penalize_ambiguous_claims": True}, True),
+            ("faithfulness_penalize_ambiguous", {}, True),
+            (
+                "faithfulness_penalize_ambiguous",
+                {"penalize_ambiguous_claims": False},
+                False,
+            ),
+        ],
+    )
+    def test_faithfulness_penalize_ambiguous_claims(
+        self,
+        deepeval_metrics: DeepEvalMetrics,
+        rag_turn_scope: EvaluationScope,
+        mocker: MockerFixture,
+        case: tuple[str, dict[str, Any], bool],
+    ) -> None:
+        """penalize_ambiguous_claims defaults per variant and metadata overrides it."""
+        metric_name, metadata, expected_penalize = case
+        deepeval_metrics.metric_manager.get_metric_metadata.return_value = metadata
+        mock_cls = mocker.patch(
+            "lightspeed_evaluation.core.metrics.deepeval.FaithfulnessMetric"
+        )
+        mocker.patch.object(
+            deepeval_metrics, "_evaluate_metric", return_value=(0.8, "ok")
+        )
+
+        score, _ = deepeval_metrics.evaluate(
+            metric_name, mocker.MagicMock(), rag_turn_scope
+        )
+
+        assert score == 0.8
+        kwargs = mock_cls.call_args.kwargs
+        assert kwargs["penalize_ambiguous_claims"] is expected_penalize
+        assert kwargs["truths_extraction_limit"] is None
+        identifier = deepeval_metrics.metric_manager.get_metric_metadata.call_args
+        assert identifier.kwargs["metric_identifier"] == f"deepeval:{metric_name}"
+
+    def test_prompt_alignment_uses_instructions(
+        self,
+        deepeval_metrics: DeepEvalMetrics,
+        rag_turn_scope: EvaluationScope,
+        mocker: MockerFixture,
+    ) -> None:
+        """Prompt instructions are read from metadata."""
+        deepeval_metrics.metric_manager.get_metric_metadata.return_value = {
+            "prompt_instructions": ["Respond in English.", "Be concise."]
+        }
+        mock_cls = mocker.patch(
+            "lightspeed_evaluation.core.metrics.deepeval.PromptAlignmentMetric"
+        )
+        mocker.patch.object(
+            deepeval_metrics, "_evaluate_metric", return_value=(1.0, "Aligned")
+        )
+
+        score, _ = deepeval_metrics.evaluate(
+            "prompt_alignment", mocker.MagicMock(), rag_turn_scope
+        )
+
+        assert score == 1.0
+        assert mock_cls.call_args.kwargs["prompt_instructions"] == [
+            "Respond in English.",
+            "Be concise.",
+        ]
+
+    @pytest.mark.parametrize("metadata", [None, {}, {"prompt_instructions": []}])
+    def test_prompt_alignment_requires_instructions(
+        self,
+        deepeval_metrics: DeepEvalMetrics,
+        rag_turn_scope: EvaluationScope,
+        mocker: MockerFixture,
+        metadata: dict[str, Any] | None,
+    ) -> None:
+        """Missing prompt_instructions returns an error instead of evaluating."""
+        deepeval_metrics.metric_manager.get_metric_metadata.return_value = metadata
+        mock_cls = mocker.patch(
+            "lightspeed_evaluation.core.metrics.deepeval.PromptAlignmentMetric"
+        )
+
+        score, reason = deepeval_metrics.evaluate(
+            "prompt_alignment", mocker.MagicMock(), rag_turn_scope
+        )
+
+        assert score is None
+        assert "prompt_instructions" in reason
+        mock_cls.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "metric_name",
+        [
+            "answer_relevancy",
+            "faithfulness",
+            "faithfulness_penalize_ambiguous",
+            "prompt_alignment",
+        ],
+    )
+    def test_turn_metrics_reject_conversation_scope(
+        self,
+        deepeval_metrics: DeepEvalMetrics,
+        mocker: MockerFixture,
+        metric_name: str,
+    ) -> None:
+        """Turn-level metrics return an error at conversation level."""
+        scope = EvaluationScope(turn_idx=None, turn_data=None, is_conversation=True)
+
+        score, reason = deepeval_metrics.evaluate(
+            metric_name, mocker.MagicMock(), scope
+        )
+
+        assert score is None
+        assert "turn-level" in reason

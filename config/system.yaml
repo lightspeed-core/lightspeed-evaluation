@@ -45,7 +45,7 @@ llm_pool:
       parameters:
         # Add, remove or override model specific parameters
         temperature: null             # Removes temperature from default
-        max_completion_tokens: 2048   # Overrides default
+        max_completion_tokens: 4096   # Overrides default; 2048 truncated faithfulness/prompt_alignment JSON on long responses
 
 # Judge Panel: multiple judges from the pool
 # Combine their scores. First judge in judges is the fallback when the full panel is not used for a metric.
@@ -130,6 +130,21 @@ metrics_metadata:
       description: "How faithful the response is to the provided context"
       default: false  # By default the value is false
 
+    "ragas:factual_correctness":
+      threshold: 0.7
+      description: "Factual overlap between response and expected_response (claim-level)"
+      mode: "recall"      # Options: precision, recall, f1 (library default: f1)
+      atomicity: "low"    # Options: low, high - how finely claims are decomposed
+      coverage: "low"     # Options: low, high - how much of the text claims cover
+      default: false
+
+    "ragas:quoted_spans_alignment":
+      threshold: 0.8
+      description: "Fraction of quoted spans in the response found verbatim in contexts (non-LLM)"
+      casefold: true      # Case-insensitive matching
+      min_span_words: 3   # Ignore quoted spans shorter than this
+      default: false
+
     # Ragas Context/Retrieval Evaluation metrics
     "ragas:context_recall":
       threshold: 0.8
@@ -146,6 +161,39 @@ metrics_metadata:
     "ragas:context_relevance":
       threshold: 0.7
       description: "Is what we retrieved actually relevant to user query?"
+
+    # DeepEval turn-level metrics
+    "deepeval:answer_relevancy":
+      threshold: 0.7
+      description: "How relevant the response is to the query (DeepEval)"
+      default: false
+
+    "deepeval:faithfulness":
+      threshold: 0.7
+      description: "Whether response claims are supported by retrieved contexts (DeepEval)"
+      penalize_ambiguous_claims: false
+      # truths_extraction_limit: 20  # optional: cap truths extracted from contexts
+      default: false
+
+    "deepeval:faithfulness_penalize_ambiguous":
+      threshold: 0.7
+      description: "DeepEval faithfulness that also penalizes ambiguous claims"
+      penalize_ambiguous_claims: true
+      default: false
+
+    "deepeval:prompt_alignment":
+      threshold: 0.7
+      description: "Whether the response follows the given prompt instructions (DeepEval)"
+      # prompt_instructions is REQUIRED - the metric errors without it.
+      # Defaults below target a Red Hat support assistant; override per turn via
+      # turn_metrics_metadata. Keep each instruction checkable from the query and
+      # response alone - the judge does not see retrieved contexts.
+      prompt_instructions:
+        - "Directly answer the user's question before giving additional background or detail."
+        - "Tailor the guidance to the Red Hat product and version the user states."
+        - "Cite at least one Red Hat documentation page or Knowledge Base article, with a link, when giving technical guidance."
+        - "Format procedures as numbered steps and put commands, file paths, and configuration snippets in Markdown code formatting."
+      default: false
 
     # Custom metrics
     "custom:keywords_eval":  # boolean eval (either 0 or 1)
