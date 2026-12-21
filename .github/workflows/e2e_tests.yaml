@@ -1,12 +1,30 @@
 # E2E integration tests with Lightspeed Core
 name: E2E Lightspeed Evaluation Integration Tests
 
-on: [push, pull_request_target]
+on:
+  push:
+  pull_request_target:
+    types: [opened, synchronize, reopened, labeled]
+    branches:
+      - main
 
 jobs:
+  # Own job so repository secrets are never sent to a runner unless this passes.
+  # pull_request_target ignores fork approval settings, so this is the only gate:
+  # PR authors with repository access run automatically; outsiders need an admin
+  # to add the ok-to-test label after reviewing the change.
+  # Gate copied from lightspeed-stack's e2e_tests.yaml / e2e_authorize.yaml.
+  authorize:
+    uses: ./.github/workflows/e2e_authorize.yaml
+
   ##########
   e2e_tests:
+    needs: authorize
+    if: needs.authorize.outputs.authorized == 'true'
     runs-on: ubuntu-latest
+    # PR code runs here: keep GITHUB_TOKEN read-only.
+    permissions:
+      contents: read
 
     strategy:
       matrix:
@@ -25,9 +43,10 @@ jobs:
           # On push      → falls back to the current repository.
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
 
-          # On PR_TARGET → the PR head *commit* (reproducible).
+          # On PR_TARGET → the PR head commit at event time (not the moving branch),
+          #                so the authorized commit is exactly what runs.
           # On push      → the pushed commit that triggered the workflow.
-          ref: ${{ github.event.pull_request.head.ref || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
           # Don’t keep credentials when running untrusted PR code under PR_TARGET.
           persist-credentials: ${{ github.event_name != 'pull_request_target' }}
