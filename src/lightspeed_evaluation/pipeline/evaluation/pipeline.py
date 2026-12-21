@@ -4,10 +4,11 @@ import asyncio
 import concurrent.futures
 import logging
 from collections.abc import Callable, Coroutine
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import TYPE_CHECKING, Any, Optional, cast, get_args, get_origin
 
 import litellm
 import tqdm
+from pydantic import BaseModel
 
 from lightspeed_evaluation.core.llm.litellm_patch import litellm_state_lock
 from lightspeed_evaluation.core.metrics.manager import MetricManager
@@ -15,6 +16,10 @@ from lightspeed_evaluation.core.models import (
     EvaluationData,
     EvaluationResult,
     SystemConfig,
+)
+from lightspeed_evaluation.core.models.agents import (
+    HttpApiAgentConfig,
+    OpenshiftAgenticRunAgentConfig,
 )
 from lightspeed_evaluation.core.output.data_persistence import save_evaluation_data
 from lightspeed_evaluation.core.script import ScriptExecutionManager
@@ -44,6 +49,28 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _is_flat_agent_field(name: str, value: Any) -> bool:
+    """Recognize field shapes without validating partial nested configuration."""
+    for model in (HttpApiAgentConfig, OpenshiftAgenticRunAgentConfig):
+        field = model.model_fields.get(name)
+        if field is None:
+            continue
+        field_types = (field.annotation, *get_args(field.annotation))
+        if value is None:
+            if type(None) in field_types:
+                return True
+        elif isinstance(value, dict):
+            if any(
+                get_origin(field_type) is dict
+                or (isinstance(field_type, type) and issubclass(field_type, BaseModel))
+                for field_type in field_types
+            ):
+                return True
+        else:
+            return True
+    return False
+
+
 def _resolve_eval_data_agent_config(
     agent_config: Optional[dict[str, Any]],
     agent_name: Optional[str],
@@ -53,17 +80,25 @@ def _resolve_eval_data_agent_config(
     Flat format (applies to all agents): {"timeout": 1200}
     Keyed format (per-agent): {"model_a": {"timeout": 300}}
 
-    Detection: keyed when every value is a dict or null (a null entry means
-    "no override for that agent"). A flat override can legitimately contain
-    mapping-valued fields (e.g. extra_request_params), but such a config also
-    carries scalar fields, so it stays flat.
+    When every value is a dict or null, an unambiguous selected-agent entry
+    takes precedence over flat fields in sibling entries. A null agent entry
+    means "no override". Otherwise, known fields with compatible shapes select
+    flat format. Ambiguous flat/keyed overrides for the selected agent are rejected.
     """
     if not agent_config:
         return None
     is_keyed = all(v is None or isinstance(v, dict) for v in agent_config.values())
+    if is_keyed and agent_name is not None and agent_name in agent_config:
+        if _is_flat_agent_field(agent_name, agent_config[agent_name]):
+            raise ConfigurationError(
+                f"Ambiguous agent_config for agent '{agent_name}': this value can be "
+                "a flat configuration field or a keyed agent override. "
+                "Rename the agent to a name distinct from configuration fields."
+            )
+        return cast(Optional[dict[str, Any]], agent_config[agent_name])
+    if any(_is_flat_agent_field(key, value) for key, value in agent_config.items()):
+        return agent_config
     if is_keyed:
-        if agent_name and agent_name in agent_config:
-            return agent_config[agent_name]  # type: ignore[return-value]
         return None
     return agent_config
 
@@ -171,14 +206,13 @@ class EvaluationPipeline:  # pylint: disable=too-many-instance-attributes
         if not self.system_config.agents.enabled:
             return
 
-        agent_name = conv_data.agent[0] if conv_data.agent else None
+        agent_name, agent_config = self.system_config.agents.resolve_agent_config(
+            agent_name=conv_data.agent[0] if conv_data.agent else None
+        )
         agent_config_override = _resolve_eval_data_agent_config(
             conv_data.agent_config, agent_name
         )
-        _name, agent_config = self.system_config.agents.resolve_agent_config(
-            agent_name=agent_name,
-            agent_config_override=agent_config_override,
-        )
+        agent_config.update(agent_config_override or {})
         trace_source_ref = agent_config.get("trace_source")
         if trace_source_ref is None or trace_source_ref in ("", "none"):
             return
@@ -221,15 +255,13 @@ class EvaluationPipeline:  # pylint: disable=too-many-instance-attributes
         if not self.system_config.agents.enabled:
             return self._default_driver, False
 
-        agent_name = conv_data.agent[0] if conv_data.agent else None
+        agent_name, agent_config = self.system_config.agents.resolve_agent_config(
+            agent_name=conv_data.agent[0] if conv_data.agent else None
+        )
         agent_config_override = _resolve_eval_data_agent_config(
             conv_data.agent_config, agent_name
         )
-
-        _name, agent_config = self.system_config.agents.resolve_agent_config(
-            agent_name=agent_name,
-            agent_config_override=agent_config_override,
-        )
+        agent_config.update(agent_config_override or {})
         trace_source_ref = agent_config.get("trace_source")
         if (
             trace_source_ref

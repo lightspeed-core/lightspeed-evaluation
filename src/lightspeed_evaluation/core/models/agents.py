@@ -99,6 +99,10 @@ class HttpApiBaseFields(BaseModel):
         default=DEFAULT_ENDPOINT_TYPE,
         description="API endpoint type (streaming / query / infer)",
     )
+    auto_approve: Optional[bool] = Field(
+        default=None,
+        description="Automatically approve all OLS tool requests on the streaming endpoint",
+    )
     timeout: int = Field(
         default=DEFAULT_API_TIMEOUT, ge=1, description="Request timeout in seconds"
     )
@@ -135,6 +139,17 @@ class HttpApiBaseFields(BaseModel):
         if v not in SUPPORTED_ENDPOINT_TYPES:
             raise ValueError(f"Endpoint type must be one of {SUPPORTED_ENDPOINT_TYPES}")
         return v
+
+    @model_validator(mode="after")
+    def validate_auto_approve(self) -> "HttpApiBaseFields":
+        """Warn when OLS tool approval is configured for another endpoint."""
+        if self.auto_approve is not None and self.endpoint_type != "streaming":
+            logger.warning(
+                "auto_approve is ignored for endpoint_type=%s; "
+                "only the streaming endpoint supports OLS tool approval",
+                self.endpoint_type,
+            )
+        return self
 
     @model_validator(mode="before")
     @classmethod

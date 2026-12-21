@@ -152,6 +152,11 @@ class OpenshiftAgenticRunDriver(AgentDriver):
 
     def validate_config(self, config: dict[str, Any]) -> OpenshiftAgenticRunAgentConfig:
         """Validate OpenShift agentic run driver configuration."""
+        if "auto_approve" in config and config["auto_approve"] is None:
+            raise ConfigurationError(
+                "openshift_agentic_run auto_approve must be true or false; "
+                "null is supported only for HTTP agents"
+            )
         parsed = OpenshiftAgenticRunAgentConfig.model_validate(config)
         if self._enabled and not shutil.which("oc") and not shutil.which("kubectl"):
             raise ConfigurationError("Neither 'oc' nor 'kubectl' found on PATH")

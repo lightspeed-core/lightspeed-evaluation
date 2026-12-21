@@ -39,6 +39,10 @@ from lightspeed_evaluation.core.system.exceptions import APIError
 logger = logging.getLogger(__name__)
 
 
+class _ToolApprovalError(APIError):
+    """An approval failed after the streaming conversation already started."""
+
+
 def _is_connection_failure(exception: BaseException | None) -> bool:
     """Check if the exception happened before the request could be sent.
 
@@ -69,6 +73,9 @@ def _is_retryable_server_error(exception: BaseException) -> bool:
     Returns:
         True if the exception is transient and the request should be retried.
     """
+    # Replaying a conversation after an approval failure could repeat mutations.
+    if isinstance(exception, _ToolApprovalError):
+        return False
     # Query methods wrap unexpected failures in APIError, so tenacity only
     # sees the wrapper; inspect the cause to keep the retry effective.
     if _is_connection_failure(exception):
@@ -271,6 +278,15 @@ class APIClient:
         resolved_extra = {**(self.config.extra_request_params or {})}
         if extra_request_params:
             resolved_extra.update(extra_request_params)
+        if self.config.auto_approve and self.config.endpoint_type == "streaming":
+            # OLS defaults to plain text, which does not carry parseable approvals.
+            if (
+                resolved_extra.setdefault("media_type", "application/json")
+                != "application/json"
+            ):
+                raise APIError(
+                    "OLS auto_approve requires media_type='application/json'"
+                )
         return APIRequest.create(
             query=query,
             provider=self.config.provider,
@@ -353,8 +369,48 @@ class APIClient:
                 json=self._serialize_request(api_request),
             ) as response:
                 self._handle_response_errors(response)
-                raw_data = parse_streaming_response(response)
+                if self.config.auto_approve:
+                    media_type = (
+                        response.headers.get("content-type", "")
+                        .split(";", 1)[0]
+                        .strip()
+                        .lower()
+                    )
+                    if media_type not in ("application/json", "text/event-stream"):
+                        raise APIError(
+                            "OLS auto_approve requires a structured streaming response "
+                            "(application/json or text/event-stream), not plain text"
+                        )
+                raw_data = parse_streaming_response(
+                    response,
+                    auto_approve=self.config.auto_approve,
+                    on_approval_required=(
+                        self._approve_tool if self.config.auto_approve else None
+                    ),
+                )
                 return APIResponse.from_raw_response(raw_data)
+
+    def _approve_tool(self, approval_id: str) -> None:
+        """Approve an OLS tool with the streaming request's authenticated client."""
+        if self.client is None:
+            raise _ToolApprovalError("API client not initialized for tool approval")
+        try:
+            response = self.client.post(
+                f"/{self.config.version}/tool-approvals/decision",
+                json={"approval_id": approval_id, "approved": True},
+            )
+            response.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            raise _ToolApprovalError(
+                f"OLS tool approval failed (HTTP {error.response.status_code}); "
+                "the conversation will not be retried"
+            ) from error
+        except httpx.RequestError as error:
+            raise _ToolApprovalError(
+                "OLS tool approval transport failure; the decision may have been "
+                "applied and the conversation will not be retried"
+            ) from error
+        logger.info("OLS tool approval submitted successfully")
 
     def _build_infer_request(self, api_request: APIRequest) -> dict[str, object]:
         """Build request payload for the RLSAPI /infer endpoint.
@@ -865,7 +921,10 @@ class APIClient:
                 parts.append(f"{key}={extra[key]}")
 
         str_request = ",".join(parts)
-        return hashlib.sha256(str_request.encode()).hexdigest()
+        cache_key = hashlib.sha256(str_request.encode()).hexdigest()
+        if self.config.auto_approve and self.config.endpoint_type == "streaming":
+            return "ols-auto-approve:true:" + cache_key
+        return cache_key
 
     def _add_response_to_cache(
         self, request: APIRequest, response: APIResponse
