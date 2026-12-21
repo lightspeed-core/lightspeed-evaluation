@@ -20,11 +20,11 @@ Bucket = Literal["positive", "negative", "edge", "unconfirmed"]
 
 
 class ValueSpec(BaseModel):
-    """Interpretation of one raw signal value: polarity, strength, type.
+    """Interpretation of one raw signal value: polarity and type.
 
-    ``strength`` accepts ``weak`` (0.5), ``strong`` (1.0), or a float in [0, 1].
-    ``type`` is free-form (e.g. ``inferred`` / ``deterministic`` / ``human``) and
-    is recorded for analysis/review, not used in bucketing.
+    ``type`` is a free-form reliability tag (e.g. ``inferred`` / ``deterministic``
+    / ``human``) surfaced next to the signal in the curate review queue, so a
+    reviewer can judge how far to trust it when resolving an edge.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -32,30 +32,9 @@ class ValueSpec(BaseModel):
     polarity: Literal["positive", "negative", "neutral"] = Field(
         default="neutral", description="Whether this value indicates good/bad/neither"
     )
-    strength: float = Field(
-        default=0.5, ge=0.0, le=1.0, description="Vote weight (weak=0.5, strong=1.0)"
-    )
     type: Optional[str] = Field(
         default=None, description="Signal type, recorded for analysis (e.g. inferred)"
     )
-
-    @field_validator("strength", mode="before")
-    @classmethod
-    def _coerce_strength(cls, v: Any) -> Any:
-        """Accept 'weak'/'strong' keywords alongside a numeric weight."""
-        if isinstance(v, str):
-            key = v.strip().lower()
-            if key == "weak":
-                return 0.5
-            if key == "strong":
-                return 1.0
-            try:
-                return float(key)
-            except ValueError as e:
-                raise ValueError(
-                    "strength must be 'weak', 'strong', or a float in [0, 1]"
-                ) from e
-        return v
 
 
 class SignalSpec(BaseModel):
@@ -71,9 +50,6 @@ class SignalSpec(BaseModel):
     map: dict[str, Any] = Field(
         default_factory=dict,
         description="Optional raw-value -> mapped-value remap (keys compared as strings)",
-    )
-    role: Optional[str] = Field(
-        default=None, description="Signal source role (e.g. human / model / mechanical)"
     )
     values: dict[str, ValueSpec] = Field(
         default_factory=dict,
@@ -228,9 +204,6 @@ class OverrideSpec(BaseModel):
     review: Optional[bool] = Field(
         default=None, description="Override the needs-review flag"
     )
-    confidence: Optional[float] = Field(
-        default=None, description="Override the computed confidence"
-    )
     note: str = Field(default="", description="Explanatory note recorded on the label")
 
 
@@ -240,6 +213,14 @@ class CurateConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     overrides: list[OverrideSpec] = Field(default_factory=list)
+    thresholds: dict[str, float] = Field(
+        default_factory=dict,
+        description=(
+            "Per-metric pass/fail threshold overrides (metric id -> threshold). "
+            "Re-derives PASS/FAIL from the stored score at curate time (higher is "
+            "better), so thresholds can be swept without re-running the eval."
+        ),
+    )
 
 
 def load_curate_config(path: str) -> CurateConfig:
