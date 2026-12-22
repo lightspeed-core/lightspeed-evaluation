@@ -150,6 +150,12 @@ def _build_run_contexts(
             output_base, timestamp, original_data_path.
     """
     config_dict = system_config.model_dump()
+    if system_config.agents is not None:
+        # Preserve explicit fields so model defaults cannot override shared settings.
+        config_dict["agents"]["agents"] = {
+            name: agent.model_dump(include=agent.model_fields_set | {"type"})
+            for name, agent in system_config.agents.agents.items()
+        }
     eval_data_dicts = [conv.model_dump() for conv in evaluation_data]
     output_base = run_params["output_base"]
     timestamp = run_params["timestamp"]

@@ -3,9 +3,15 @@
 from pathlib import Path
 from typing import Any
 
+import pytest
 from pytest_mock import MockerFixture
 
-from lightspeed_evaluation.core.models.agents import AgentsConfig
+from lightspeed_evaluation.core.models import SystemConfig
+from lightspeed_evaluation.core.models.agents import (
+    AgentDefaultConfig,
+    AgentsConfig,
+    HttpApiAgentConfig,
+)
 from lightspeed_evaluation.core.models.data import (
     EvaluationData,
     EvaluationResult,
@@ -19,12 +25,58 @@ from lightspeed_evaluation.pipeline.behavioral.models import (
 from lightspeed_evaluation.pipeline.behavioral.orchestrator import (
     _build_agent_set,
     _build_and_save_report,
+    _build_run_contexts,
     _clone_config_for_run,
     _filter_conversations,
     _make_summary,
     _pin_conversations_to_agent,
     run,
 )
+
+
+@pytest.mark.parametrize("run_index", [1, 2])
+@pytest.mark.parametrize(
+    "explicit",
+    [
+        {},
+        {"auto_approve": False, "timeout": 300},
+        {"auto_approve": True, "timeout": 60},
+    ],
+)
+def test_worker_preserves_agent_config_precedence(
+    explicit: dict[str, Any], run_index: int
+) -> None:
+    """Keep shared defaults and explicit overrides across worker serialization."""
+    config = SystemConfig(
+        agents=AgentsConfig(
+            default=AgentDefaultConfig(
+                agent=["chat"],
+                agent_config={"auto_approve": True, "timeout": 900},
+            ),
+            agents={"chat": HttpApiAgentConfig(**explicit)},
+        )
+    )
+    context = _build_run_contexts(
+        config,
+        [],
+        {
+            "default_agents": ["chat"],
+            "run_matrix": [("chat", run_index)],
+            "output_base": "unused",
+            "timestamp": "unused",
+        },
+    )[0]
+    cloned = _clone_config_for_run(
+        context.config_dict, "chat", run_index > 1, context.run_output_dir
+    )
+    restored = SystemConfig.model_validate(cloned)
+    assert restored.agents is not None
+    _, effective = restored.agents.resolve_agent_config("chat")
+    agent = HttpApiAgentConfig.model_validate(effective)
+    assert agent.auto_approve is explicit.get("auto_approve", True)
+    assert agent.timeout == explicit.get("timeout", 900)
+    if run_index > 1:
+        assert agent.cache_enabled is False
 
 
 class TestBuildAgentSet:

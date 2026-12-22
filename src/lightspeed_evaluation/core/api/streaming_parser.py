@@ -289,13 +289,49 @@ _RESPONSES_EVENT_HANDLERS: dict[
 }
 
 
+def _handle_approval_required(
+    event_data: Any,
+    auto_approve: Optional[bool],
+    on_approval_required: Optional[Callable[[str], None]],
+    approved_ids: set[str],
+) -> None:
+    """Apply the configured approval policy and deduplicate successful decisions."""
+    if auto_approve is None:
+        logger.warning("Ignoring OLS approval_required event: auto_approve is unset")
+        return
+    if auto_approve is False:
+        raise ValueError(
+            "OLS tool approval required, but automatic approval is disabled; "
+            "set auto_approve=true to enable it"
+        )
+
+    approval_id = (
+        event_data.get("approval_id") if isinstance(event_data, dict) else None
+    )
+    if not isinstance(approval_id, str) or not approval_id.strip():
+        raise ValueError("Invalid approval_required event: missing approval_id")
+    if on_approval_required is None:
+        raise ValueError(
+            "OLS automatic approval is enabled, but no approval callback was provided"
+        )
+    if approval_id not in approved_ids:
+        on_approval_required(approval_id)
+        approved_ids.add(approval_id)
+
+
 # Public parse functions
 
 
-def parse_streaming_response(response: httpx.Response) -> dict[str, Any]:
-    """Parse a /streaming SSE response into a response dict with performance metrics."""
+def parse_streaming_response(
+    response: httpx.Response,
+    on_approval_required: Optional[Callable[[str], None]] = None,
+    *,
+    auto_approve: Optional[bool] = None,
+) -> dict[str, Any]:
+    """Parse SSE events, resolving OLS approvals before reading further results."""
     ctx = StreamingContext()
     stream_completed = False
+    approved_ids: set[str] = set()
 
     for line in response.iter_lines():
         line = line.strip()
@@ -307,6 +343,12 @@ def parse_streaming_response(response: httpx.Response) -> dict[str, Any]:
             continue
 
         event, event_data = parsed_data
+
+        if event == "approval_required":
+            _handle_approval_required(
+                event_data, auto_approve, on_approval_required, approved_ids
+            )
+            continue
 
         if event == "error" and "token" in event_data:
             error_message = event_data["token"]

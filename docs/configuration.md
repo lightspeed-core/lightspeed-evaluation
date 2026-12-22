@@ -200,11 +200,17 @@ embedding:
 This section configures the inference API for generating the responses. It can be any Lightspeed-Core compatible API.
 Note that it can be easily integrated with other APIs with a minimal change.
 
+For named HTTP agents, put connection fields under `agents.<name>` with
+`type: http_api`; `agents.enabled` controls live execution. The table below
+also documents the legacy `api:` block. See the
+[HTTP API Agent example](../README.md#http-api-agent) for the named-agent layout.
+
 | Setting (api.) | Default | Description |
 |----------------|---------|-------------|
 | enabled | `"true"` |  Enable/disable API calls |
 | api_base | `"http://localhost:8080"` | Base API URL |
 | endpoint_type | `"streaming"` | Endpoint type: `streaming`, `query`, `responses`, `infer`, or `sca_stream` |
+| auto_approve | `null` | Automatically approve every OLS tool approval request on `endpoint_type: streaming`; other endpoints ignore configured values with a warning |
 | timeout | `300` | API request timeout in seconds  |
 | provider | `"openai"` | LLM provider for API queries (optional) |
 | model | `"gpt-4o-mini"` | Model to use for API queries (optional) |
@@ -214,6 +220,44 @@ Note that it can be easily integrated with other APIs with a minimal change.
 | cache_enabled | `true` | Is API cache enabled? (_deprecated - use `core.cache_enabled`_) |
 | mcp_headers | `null` | MCP headers configuration for authentication (see below) |
 | num_retries | `3` | Additional attempts for API calls on connection failures and 429/502/503/504 responses. Read timeouts are not retried |
+
+### OLS Chat streaming tool approvals
+
+For an OLS Chat evaluation that must execute tools requiring approval:
+
+```yaml
+core:
+  cache_enabled: false
+agents:
+  enabled: true
+  default:
+    agent: [ols-chat]
+  ols-chat:
+    type: http_api
+    api_base: https://localhost:8443
+    endpoint_type: streaming
+    auto_approve: true
+    extra_request_params:
+      mode: troubleshooting
+```
+
+`auto_approve` is also supported in the legacy `api:` block. It defaults to
+`null` (unset) for HTTP agents and is independent of AgenticRun's approval setting.
+
+On `endpoint_type: streaming`, structured `approval_required` events are handled as follows:
+
+- `null` or omitted: log a warning, ignore the event, and continue reading the stream.
+- `true`: validate the approval ID and approve each unique ID immediately.
+- `false`: fail immediately with an automatic-approval-disabled error; no rejection
+  decision is sent to OLS.
+
+Ignoring an event does not resolve the pending approval: the server may still wait
+until timeout. Stream errors and incomplete responses still fail the evaluation.
+Other endpoints ignore explicit `true` or `false` values with a warning, without
+changing request formats or cache keys; an unset value does not trigger this warning.
+
+Set `auto_approve` per agent (`agents.<name>.auto_approve`) or per conversation
+(`agent_config.auto_approve` in the evaluation data). 
 
 ### MCP Server Authentication
 

@@ -194,13 +194,19 @@ class TestAPIClient:
         with pytest.raises(APIError, match="missing 'response' field"):
             client.query("Test query")
 
+    @pytest.mark.parametrize("auto_approve", [None, False, True])
     def test_query_streaming_endpoint(
-        self, basic_api_config_streaming_endpoint: APIConfig, mocker: MockerFixture
+        self,
+        basic_api_config_streaming_endpoint: APIConfig,
+        mocker: MockerFixture,
+        auto_approve: bool | None,
     ) -> None:
-        """Test query to streaming endpoint."""
+        """Test streaming queries preserve all three approval states for the parser."""
+        basic_api_config_streaming_endpoint.auto_approve = auto_approve
         # Mock streaming response
         mock_stream_response = mocker.Mock()
         mock_stream_response.status_code = 200
+        mock_stream_response.headers = {"content-type": "application/json"}
 
         # Mock the context manager
         mock_stream_context = mocker.MagicMock()
@@ -230,6 +236,14 @@ class TestAPIClient:
 
         assert result.response == "Streamed response"
         assert result.conversation_id == "conv_123"
+        mock_parser.assert_called_once()
+        assert mock_parser.call_args.kwargs["auto_approve"] is auto_approve
+        callback = mock_parser.call_args.kwargs["on_approval_required"]
+        if auto_approve:
+            assert callable(callback)
+        else:
+            assert callback is None
+        client.close()
 
     def test_handle_response_errors_non_200(
         self, basic_api_config_query_endpoint: APIConfig, mocker: MockerFixture
@@ -439,6 +453,29 @@ class TestAPIClientConfiguration:
         client.close()
 
         mock_http_client.close.assert_called_once()
+
+    @pytest.mark.parametrize(
+        "query", ["Investigate", "ols-auto-approve:true\0Investigate"]
+    )
+    def test_approval_policy_separates_cache(
+        self, query: str, mocker: MockerFixture
+    ) -> None:
+        """Keep approved results out of ordinary cache lookups, even for crafted queries."""
+        mocker.patch("lightspeed_evaluation.core.api.client.httpx.Client")
+        mocker.patch("lightspeed_evaluation.core.api.client.Cache", return_value={})
+        client = APIClient(APIConfig(auto_approve=True, cache_enabled=True))
+        client._add_response_to_cache(
+            client._prepare_request("Investigate"),
+            APIResponse(
+                response="Approved result", conversation_id="approved-conversation"
+            ),
+        )
+        client.config.auto_approve = False
+        request = client._prepare_request(
+            query, extra_request_params={"media_type": "application/json"}
+        )
+        assert client._get_cached_response(request) is None
+        client.close()
 
     def test_get_cache_key_generates_consistent_hash(
         self,

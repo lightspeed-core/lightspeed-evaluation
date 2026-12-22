@@ -390,6 +390,7 @@ class TestResolveDriverTraceSource:
     def _make_pipeline(
         mocker: MockerFixture,
         trace_sources: dict[str, Any],
+        agent_name: str = "a1",
     ) -> Any:
         """Build a bare pipeline with only the fields the resolver touches."""
         pipeline = EvaluationPipeline.__new__(EvaluationPipeline)
@@ -398,8 +399,8 @@ class TestResolveDriverTraceSource:
         pipeline.system_config = SystemConfig.model_validate(
             {
                 "agents": {
-                    "default": {"agent": ["a1"]},
-                    "a1": {"type": "http_api"},
+                    "default": {"agent": [agent_name]},
+                    agent_name: {"type": "http_api", "auto_approve": True},
                 },
                 "trace_sources": trace_sources,
             }
@@ -414,6 +415,60 @@ class TestResolveDriverTraceSource:
             turns=[TurnData(turn_id="t1", query="q")],
             agent_config=agent_config,
         )
+
+    @pytest.mark.parametrize("explicit_agent", [False, True])
+    @pytest.mark.parametrize(
+        "agent_name,value",
+        [
+            ("extra_request_params", {"auto_approve": False}),
+            ("mcp_headers", {"auto_approve": False}),
+            ("auto_approve", None),
+            ("trace_source", None),
+        ],
+    )
+    def test_ambiguous_override_rejected_before_driver_creation(
+        self,
+        explicit_agent: bool,
+        agent_name: str,
+        value: Any,
+        mocker: MockerFixture,
+    ) -> None:
+        """Check ambiguity against explicit and default agent names at both boundaries."""
+        pipeline = self._make_pipeline(mocker, {}, agent_name)
+        conv_data = self._conv({agent_name: value})
+        if explicit_agent:
+            conv_data.agent = [agent_name]
+        with pytest.raises(ConfigurationError, match="Ambiguous agent_config"):
+            pipeline._validate_trace_source_reference(conv_data)
+        with pytest.raises(ConfigurationError, match="Ambiguous agent_config"):
+            pipeline._resolve_driver_for_conversation(conv_data)
+        pipeline._registry.create_driver.assert_not_called()
+        assert pipeline.system_config.agents.agents[agent_name].auto_approve is True
+
+    @pytest.mark.parametrize(
+        "override,field,expected",
+        [
+            (
+                {"extra_request_params": {"no_tools": True}},
+                "extra_request_params",
+                {"no_tools": True},
+            ),
+            ({"auto_approve": None}, "auto_approve", None),
+            ({"a1": {"auto_approve": False}}, "auto_approve", False),
+        ],
+    )
+    def test_unambiguous_overrides_for_default_agent(
+        self, override: dict[str, Any], field: str, expected: Any, mocker: MockerFixture
+    ) -> None:
+        """Keep flat mappings, null resets, and keyed defaults working end to end."""
+        pipeline = self._make_pipeline(mocker, {})
+        conv_data = self._conv(override)
+        pipeline._validate_trace_source_reference(conv_data)
+        _, is_per_conversation = pipeline._resolve_driver_for_conversation(conv_data)
+        assert is_per_conversation
+        pipeline._registry.create_driver.assert_called_once()
+        effective = pipeline._registry.create_driver.call_args.args[0]
+        assert effective[field] == expected
 
     def test_unknown_trace_source_override_rejected(
         self, mocker: MockerFixture
