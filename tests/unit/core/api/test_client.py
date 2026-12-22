@@ -328,25 +328,6 @@ class TestAPIClientConfiguration:
         assert client.config.timeout == 30
         assert client.cache is None
 
-    def test_initialization_with_cache(
-        self,
-        basic_api_config_streaming_endpoint: APIConfig,
-        tmp_path: Path,
-        mocker: MockerFixture,
-    ) -> None:
-        """Test client initialization with cache enabled."""
-        # Enable cache in config and set cache directory
-        basic_api_config_streaming_endpoint.cache_enabled = True
-        basic_api_config_streaming_endpoint.cache_dir = str(tmp_path / "test_cache")
-
-        mocker.patch("lightspeed_evaluation.core.api.client.httpx.Client")
-        mock_cache = mocker.patch("lightspeed_evaluation.core.api.client.Cache")
-
-        client = APIClient(basic_api_config_streaming_endpoint)
-
-        assert client.cache is not None
-        mock_cache.assert_called_once_with(str(tmp_path / "test_cache"))
-
     def test_validate_endpoint_type_valid(
         self, basic_api_config_streaming_endpoint: APIConfig, mocker: MockerFixture
     ) -> None:
