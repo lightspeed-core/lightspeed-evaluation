@@ -56,6 +56,11 @@ class APIDataAmender:
             # Update contexts from API output
             if api_response.contexts:
                 turn_data.contexts = api_response.contexts
+            elif getattr(api_response, "contexts_authoritative", False):
+                # The endpoint reported no retrieved contexts: drop contexts from
+                # the evaluation data so context metrics report missing data
+                # (TurnData.contexts must be None or non-empty).
+                turn_data.contexts = None
 
             # Update tool calls from API output
             if api_response.tool_calls:

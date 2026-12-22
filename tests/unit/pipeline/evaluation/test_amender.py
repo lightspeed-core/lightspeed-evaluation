@@ -202,6 +202,68 @@ class TestAPIDataAmender:
         assert turn.response == "No context response"
         assert turn.contexts is None
 
+    def test_empty_contexts_keep_dataset_contexts_by_default(
+        self, mocker: MockerFixture
+    ) -> None:
+        """Without the authoritative flag, dataset contexts are kept."""
+        mock_client = mocker.Mock()
+        mock_client.query.return_value = APIResponse(
+            response="Answer", conversation_id="conv_keep"
+        )
+        turn = TurnData(turn_id="1", query="Q", contexts=["Dataset context"])
+
+        APIDataAmender(mock_client).amend_single_turn(turn)
+
+        assert turn.contexts == ["Dataset context"]
+
+    def test_authoritative_empty_contexts_clear_dataset_contexts(
+        self, mocker: MockerFixture
+    ) -> None:
+        """Authoritative empty contexts clear dataset contexts to None."""
+        mock_client = mocker.Mock()
+        mock_client.query.return_value = APIResponse(
+            response="Answer", conversation_id="conv_clear", contexts_authoritative=True
+        )
+        turn = TurnData(turn_id="1", query="Q", contexts=["Dataset context"])
+
+        error_msg, _ = APIDataAmender(mock_client).amend_single_turn(turn)
+
+        assert error_msg is None
+        assert turn.contexts is None
+
+    def test_authoritative_contexts_replace_dataset_contexts(
+        self, mocker: MockerFixture
+    ) -> None:
+        """Authoritative non-empty contexts replace dataset contexts."""
+        mock_client = mocker.Mock()
+        mock_client.query.return_value = APIResponse(
+            response="Answer",
+            conversation_id="conv_replace",
+            contexts=["Retrieved article"],
+            contexts_authoritative=True,
+        )
+        turn = TurnData(turn_id="1", query="Q", contexts=["Dataset context"])
+
+        APIDataAmender(mock_client).amend_single_turn(turn)
+
+        assert turn.contexts == ["Retrieved article"]
+
+    def test_cached_response_without_flag_keeps_dataset_contexts(
+        self, mocker: MockerFixture
+    ) -> None:
+        """A response cached before the flag existed keeps current behavior."""
+        cached = APIResponse(response="Answer", conversation_id="conv_cached")
+        # Unpickled cache entries from older versions lack the attribute.
+        del cached.__dict__["contexts_authoritative"]
+        mock_client = mocker.Mock()
+        mock_client.query.return_value = cached
+        turn = TurnData(turn_id="1", query="Q", contexts=["Dataset context"])
+
+        error_msg, _ = APIDataAmender(mock_client).amend_single_turn(turn)
+
+        assert error_msg is None
+        assert turn.contexts == ["Dataset context"]
+
     def test_amend_single_turn_no_tool_calls_in_response(
         self, mocker: MockerFixture
     ) -> None:

@@ -119,7 +119,11 @@ class TestScaTraceRefetch:
     def test_gives_up_after_all_retries(
         self, sca_config: APIConfig, mocker: MockerFixture
     ) -> None:
-        """Contexts stay empty when observations never arrive."""
+        """Contexts stay empty when observations never arrive.
+
+        The response is marked authoritative so the amender clears dataset
+        contexts instead of scoring against them.
+        """
         sleep = mocker.patch.object(client_module.time, "sleep")
         trace_requests = _make_client(mocker, [])
 
@@ -129,6 +133,7 @@ class TestScaTraceRefetch:
         assert len(trace_requests) == retries + 1
         assert sleep.call_count == retries
         assert not result.contexts
+        assert result.contexts_authoritative
 
     def test_no_retry_without_kb_search(
         self, sca_config: APIConfig, mocker: MockerFixture

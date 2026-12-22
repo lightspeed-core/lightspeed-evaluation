@@ -41,10 +41,9 @@ from lightspeed_evaluation.core.system.exceptions import APIError
 
 logger = logging.getLogger(__name__)
 
-# Trace observations are ingested asynchronously by the SCA backend, so they may
-# not be queryable the moment the stream ends. Delays (seconds) between re-fetches
-# when search_knowledge_base ran but the trace API returned nothing. About 30s in
-# total: ~7s was not enough under concurrent load (12% of turns lost contexts).
+# SCA ingests trace observations asynchronously, so they may not be queryable when
+# the stream ends. Delays (s) between re-fetches when a KB search ran but the trace
+# API returned nothing; ~30s total (~7s lost contexts for 12% of turns under load).
 SCA_TRACE_RETRY_DELAYS: tuple[float, ...] = (1.0, 2.0, 4.0, 8.0, 15.0)
 
 
@@ -788,6 +787,7 @@ class APIClient:
                 conversation_id=conversation_id,
                 tool_calls=stream_result.tool_calls,
                 contexts=contexts,
+                contexts_authoritative=True,
                 input_tokens=0,
                 output_tokens=0,
             )
@@ -821,9 +821,8 @@ class APIClient:
     ) -> list[dict[str, Any]]:
         """Fetch trace observations, re-fetching while they are not yet ingested.
 
-        Only re-fetches when search_knowledge_base ran (so observations are
-        expected) and the trace API returned none, backing off per
-        ``SCA_TRACE_RETRY_DELAYS``.
+        Only re-fetches when search_knowledge_base ran (so observations are expected)
+        and the trace API returned none, backing off per ``SCA_TRACE_RETRY_DELAYS``.
 
         Returns:
             List of observation dicts, or empty list if none became available.
