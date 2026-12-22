@@ -27,7 +27,7 @@ anyio==4.16.0
     #   starlette
 appdirs==1.4.4
     # via ragas
-asgiref==3.13.0
+asgiref==3.14.0
     # via opentelemetry-instrumentation-asgi
 attrs==26.1.0
     # via
@@ -36,9 +36,9 @@ attrs==26.1.0
     #   referencing
 backoff==2.2.1
     # via posthog
-boto3==1.44.12
+boto3==1.45.0
     # via litellm
-botocore==1.44.12
+botocore==1.45.0
     # via
     #   boto3
     #   s3transfer
@@ -66,7 +66,7 @@ colorama==0.4.6 ; sys_platform == 'win32'
     #   pytest
     #   tqdm
     #   typer
-confident-trace==0.1.15
+confident-trace==0.1.16
     # via deepeval
 contourpy==1.3.3 ; python_full_version < '3.12'
     # via matplotlib
@@ -88,7 +88,7 @@ dill==0.4.1
     # via
     #   datasets
     #   multiprocess
-diskcache==5.6.3
+diskcache==5.6.4
     # via
     #   instructor
     #   lightspeed-evaluation
@@ -106,7 +106,7 @@ fastapi==0.165.2
     # via lightspeed-evaluation
 fastuuid==0.14.0
     # via litellm
-filelock==4.3.1
+filelock==4.6.1
     # via
     #   datasets
     #   huggingface-hub
@@ -129,7 +129,7 @@ google-ai-generativelanguage==0.12.0
     # via langchain-google-genai
 google-api-core==2.33.0
     # via google-ai-generativelanguage
-google-auth==2.63.1
+google-auth==2.63.6
     # via
     #   google-ai-generativelanguage
     #   google-api-core
@@ -141,7 +141,7 @@ googleapis-common-protos==1.75.0
     #   opentelemetry-exporter-otlp-proto-http
 greenlet==3.5.6 ; platform_machine == 'AMD64' or platform_machine == 'WIN32' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'ppc64le' or platform_machine == 'win32' or platform_machine == 'x86_64'
     # via sqlalchemy
-grpcio==1.85.4
+grpcio==1.86.1
     # via
     #   deepeval
     #   google-ai-generativelanguage
@@ -154,11 +154,11 @@ h11==0.16.0
     # via
     #   httpcore
     #   httpcore2
-hf-xet==1.8.0 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
+hf-xet==1.8.2 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
     # via huggingface-hub
 httpcore==1.0.9
     # via httpx
-httpcore2==2.16.2 ; sys_platform != 'emscripten'
+httpcore2==2.18.1 ; sys_platform != 'emscripten'
     # via httpx2
 httpx==0.28.1
     # via
@@ -171,7 +171,7 @@ httpx==0.28.1
     #   openai
 httpx-sse==0.4.3
     # via langchain-community
-httpx2==2.16.2
+httpx2==2.18.1
     # via langsmith
 httpx2-jsfetch==1.0 ; python_full_version >= '3.12' and sys_platform == 'emscripten'
     # via httpx2
@@ -182,7 +182,7 @@ huggingface-hub==1.16.1
     #   sentence-transformers
     #   tokenizers
     #   transformers
-idna==3.20
+idna==3.22
     # via
     #   anyio
     #   httpx
@@ -214,10 +214,12 @@ jmespath==1.1.0
     #   lightspeed-evaluation
 joblib==1.6.0
     # via scikit-learn
-jsonpatch==1.48
+jsonpatch==1.49
     # via langchain-core
 jsonpointer==3.12
-    # via jsonpatch
+    # via
+    #   jsonpatch
+    #   langchain-core
 jsonschema==4.26.0
     # via litellm
 jsonschema-specifications==2025.9.1
@@ -233,7 +235,7 @@ langchain-community==0.3.31
     # via
     #   lightspeed-evaluation
     #   ragas
-langchain-core==1.8.5
+langchain-core==1.9.5
     # via
     #   langchain
     #   langchain-community
@@ -249,23 +251,23 @@ langchain-google-genai==2.1.12
     # via lightspeed-evaluation
 langchain-huggingface==1.3.0
     # via langchain
-langchain-openai==1.8.5
+langchain-openai==1.8.10
     # via ragas
 langchain-protocol==0.0.22
     # via
     #   langchain-core
     #   langgraph-sdk
-langgraph==1.2.24
+langgraph==1.2.25
     # via langchain
-langgraph-checkpoint==4.3.2
+langgraph-checkpoint==4.4.0
     # via
     #   langgraph
     #   langgraph-prebuilt
 langgraph-prebuilt==1.1.3
     # via langgraph
-langgraph-sdk==0.4.14
+langgraph-sdk==0.4.17
     # via langgraph
-langsmith==0.16.2
+langsmith==0.16.12
     # via
     #   langchain-community
     #   langchain-core
@@ -283,6 +285,10 @@ matplotlib==3.10.6
     #   seaborn
 mdurl==0.1.2
     # via markdown-it-py
+meteorjson==3.13.0
+    # via
+    #   langgraph-sdk
+    #   langsmith
 mpmath==1.3.0
     # via sympy
 multidict==7.2.1
@@ -293,7 +299,7 @@ multiprocess==0.70.19
     # via datasets
 mypy-extensions==1.2.0
     # via typing-inspect
-narwhals==2.29.0
+narwhals==2.31.0
     # via scikit-learn
 nest-asyncio==1.6.0
     # via
@@ -329,7 +335,7 @@ openai==2.54.0
     #   langchain-openai
     #   litellm
     #   ragas
-opentelemetry-api==1.45.2
+opentelemetry-api==1.46.1
     # via
     #   confident-trace
     #   deepeval
@@ -341,48 +347,45 @@ opentelemetry-api==1.45.2
     #   opentelemetry-instrumentation-asgi
     #   opentelemetry-sdk
     #   opentelemetry-semantic-conventions
-opentelemetry-exporter-http-transport==0.66b2
+opentelemetry-exporter-http-transport==0.67b1
     # via opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-common==0.66b2
+opentelemetry-exporter-otlp-common==0.67b1
     # via
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-proto-common==1.45.2
+opentelemetry-exporter-otlp-proto-common==1.46.1
     # via
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-proto-grpc==1.45.2
+opentelemetry-exporter-otlp-proto-grpc==1.46.1
     # via confident-trace
-opentelemetry-exporter-otlp-proto-http==1.45.2
+opentelemetry-exporter-otlp-proto-http==1.46.1
     # via confident-trace
-opentelemetry-instrumentation==0.66b2
+opentelemetry-instrumentation==0.67b1
     # via opentelemetry-instrumentation-asgi
-opentelemetry-instrumentation-asgi==0.66b2
+opentelemetry-instrumentation-asgi==0.67b1
     # via confident-trace
-opentelemetry-proto==1.45.2
+opentelemetry-proto==1.46.1
     # via
     #   opentelemetry-exporter-otlp-proto-common
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-sdk==1.45.2
+opentelemetry-sdk==1.46.1
     # via
     #   confident-trace
     #   deepeval
     #   opentelemetry-exporter-otlp-common
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-semantic-conventions==0.66b2
+opentelemetry-semantic-conventions==0.67b1
     # via
     #   opentelemetry-instrumentation
     #   opentelemetry-instrumentation-asgi
     #   opentelemetry-sdk
-opentelemetry-util-http==0.66b2
+opentelemetry-util-http==0.67b1
     # via opentelemetry-instrumentation-asgi
 orjson==3.13.0
-    # via
-    #   langgraph-sdk
-    #   langsmith
-    #   lightspeed-evaluation
+    # via lightspeed-evaluation
 ormsgpack==1.13.1
     # via langgraph-checkpoint
 packaging==26.4
@@ -409,7 +412,9 @@ pillow==13.0.0
     #   matplotlib
     #   ragas
 pluggy==1.7.0
-    # via pytest
+    # via
+    #   pytest
+    #   pytest-xdist
 portalocker==4.4.2
     # via deepeval
 posthog==7.91.4
@@ -460,7 +465,7 @@ pydantic-core==2.41.5
     # via
     #   instructor
     #   pydantic
-pydantic-settings==2.16.3
+pydantic-settings==2.16.4
     # via
     #   deepeval
     #   langchain-community
@@ -486,7 +491,7 @@ pytest-repeat==0.9.4
     # via deepeval
 pytest-rerunfailures==16.7
     # via deepeval
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
     # via deepeval
 python-dateutil==2.9.0.post0
     # via
@@ -517,7 +522,7 @@ referencing==0.37.0
     # via
     #   jsonschema
     #   jsonschema-specifications
-regex==2026.11.25
+regex==2026.12.10
     # via
     #   tiktoken
     #   transformers
@@ -546,11 +551,13 @@ rpds-py==2026.9.1
     # via
     #   jsonschema
     #   referencing
-s3transfer==0.19.3
+s3transfer==0.19.4
     # via boto3
 safetensors==0.8.0
     # via transformers
-scikit-learn==1.9.1
+scikit-learn==1.9.1 ; python_full_version < '3.12'
+    # via sentence-transformers
+scikit-learn==1.10.0 ; python_full_version >= '3.12'
     # via sentence-transformers
 scikit-network==0.33.5
     # via ragas
@@ -668,15 +675,15 @@ typing-inspection==0.4.5
     #   pydantic-settings
 tzdata==2026.6
     # via pandas
-urllib3==2.8.0
+urllib3==2.8.1
     # via
     #   botocore
     #   requests
-uuid-utils==0.19.0
+uuid-utils==0.20.0
     # via
     #   langchain-core
     #   langsmith
-wcwidth==0.9.5
+wcwidth==0.9.6
     # via prompt-toolkit
 websockets==17.4
     # via
@@ -697,5 +704,5 @@ yarl==1.25.1
     # via aiohttp
 zipp==4.1.2
     # via importlib-metadata
-zstandard==0.25.0
+zstandard==0.26.0
     # via langsmith

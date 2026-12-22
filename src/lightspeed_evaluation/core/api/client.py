@@ -6,10 +6,10 @@ import logging
 import os
 from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Any, Optional, cast
+from typing import Any, Optional
 
 import httpx
-from diskcache import Cache
+from diskcache import Cache, JSONDisk
 from tenacity import (
     RetryError,
     before_sleep_log,
@@ -103,7 +103,11 @@ class APIClient:
 
         cache = None
         if config.cache_enabled:
-            cache = Cache(config.cache_dir)
+            # JSONDisk avoids pickle deserialization of cache entries, which
+            # would allow arbitrary code execution if an untrusted actor can
+            # write to the cache directory (CVE-2025-69872 family). The JSON
+            # format change orphans any existing pickle-based cache entries.
+            cache = Cache(config.cache_dir, disk=JSONDisk)
         self.cache = cache
 
         self._validate_endpoint_type()
@@ -933,14 +937,17 @@ class APIClient:
         if self.cache is None:
             raise RuntimeError("cache is None, but used")
         key = self._get_cache_key(request)
-        self.cache[key] = response
+        self.cache[key] = response.model_dump()
 
     def _get_cached_response(self, request: APIRequest) -> APIResponse | None:
         """Get answer from the disk cache."""
         if self.cache is None:
             raise RuntimeError("cache is None, but used")
         key = self._get_cache_key(request)
-        cached_response = cast(APIResponse | None, self.cache.get(key))
+        cached_entry = self.cache.get(key)
+        cached_response = (
+            APIResponse.model_validate(cached_entry) if cached_entry else None
+        )
 
         # Zero out token counts for cached responses since no API call was made
         if cached_response is not None:
