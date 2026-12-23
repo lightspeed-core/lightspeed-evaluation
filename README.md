@@ -68,7 +68,7 @@ TAG=v0.9.0  # latest released tag
 pip install --no-deps git+https://github.com/lightspeed-core/lightspeed-evaluation.git@${TAG}
 
 # 2. Install CPU torch
-pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cpu
+pip install torch==2.13.0 --index-url https://download.pytorch.org/whl/cpu
 
 # 3. Install other dependencies
 pip install -r https://raw.githubusercontent.com/lightspeed-core/lightspeed-evaluation/${TAG}/requirements-local-embeddings.txt
@@ -82,7 +82,7 @@ TAG=v0.9.0  # latest released tag
 pip install --no-deps git+https://github.com/lightspeed-core/lightspeed-evaluation.git@${TAG}
 
 # 2. Install GPU torch (CUDA version from PyPI)
-pip install torch==2.10.0
+pip install torch==2.13.0
 
 # 3. Install other dependencies
 pip install -r https://raw.githubusercontent.com/lightspeed-core/lightspeed-evaluation/${TAG}/requirements-local-embeddings.txt

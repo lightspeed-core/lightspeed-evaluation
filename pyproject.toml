@@ -86,7 +86,7 @@ Releases = "https://github.com/lightspeed-core/lightspeed-evaluation/releases"
 #   CPU (default, ~2GB): uv sync --extra local-embeddings
 #   GPU (~6GB):          cp uv-gpu.lock uv.lock && uv sync --extra local-embeddings --frozen
 local-embeddings = [
-    "torch>=2.5.0,<=2.10.0",
+    "torch>=2.13.0,<=2.15.0",
     "sentence-transformers>=5.6.0,<=5.7.0",
 ]
 
