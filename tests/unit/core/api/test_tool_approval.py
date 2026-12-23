@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -323,3 +324,83 @@ def test_driver_preserves_approval_config(mocker: MockerFixture) -> None:
     driver = HttpApiDriver({"type": "http_api", "auto_approve": True}, enabled=True)
     assert factory.call_args.args[0].auto_approve is True
     driver.close()
+
+
+def test_auto_approve_warns_when_ssl_verify_disabled(
+    mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """auto_approve with ssl_verify: false warns but still connects."""
+    http = mocker.patch("lightspeed_evaluation.core.api.client.httpx.Client")
+    with caplog.at_level("WARNING"):
+        client = APIClient(
+            APIConfig(auto_approve=True, ssl_verify=False, cache_enabled=False)
+        )
+    assert client.client is http.return_value
+    assert http.call_args.kwargs["verify"] is False
+    assert "TLS verification disabled" in caplog.text
+
+
+def test_auto_approve_accepts_ca_cert_file(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """A CA bundle path is used when ssl_verify is enabled."""
+    ca_file = tmp_path / "ca.pem"
+    ca_file.write_text("cert")
+    http = mocker.patch("lightspeed_evaluation.core.api.client.httpx.Client")
+    client = APIClient(
+        APIConfig(
+            auto_approve=True,
+            ssl_cert_file=str(ca_file),
+            cache_enabled=False,
+        )
+    )
+    assert client.client is http.return_value
+    assert http.call_args.kwargs["verify"] == str(ca_file)
+
+
+def test_ssl_verify_false_wins_over_cert_file(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """Explicit ssl_verify: false disables verification even with a CA file."""
+    ca_file = tmp_path / "ca.pem"
+    ca_file.write_text("cert")
+    http = mocker.patch("lightspeed_evaluation.core.api.client.httpx.Client")
+    APIClient(
+        APIConfig(ssl_verify=False, ssl_cert_file=str(ca_file), cache_enabled=False)
+    )
+    assert http.call_args.kwargs["verify"] is False
+
+
+def test_ssl_cert_file_must_exist(tmp_path: Path) -> None:
+    """Reject a configured CA bundle that does not exist on disk."""
+    with pytest.raises(ValueError, match="SSL certificate file not found"):
+        HttpApiAgentConfig(ssl_verify=True, ssl_cert_file=str(tmp_path / "missing.pem"))
+
+
+def test_cert_file_not_validated_when_shared_verify_disabled(tmp_path: Path) -> None:
+    """An unavailable CA is accepted when verification is disabled at any level.
+
+    Shared defaults are unknown at agent-model validation time, so the check
+    runs on the effective merged value instead.
+    """
+    config = HttpApiAgentConfig(ssl_cert_file=str(tmp_path / "missing.pem"))
+    assert config.ssl_cert_file is not None
+
+    agents = AgentsConfig(
+        default=AgentDefaultConfig(
+            agent=["ols-chat"],
+            agent_config={"ssl_verify": False},
+        ),
+        agents={
+            "ols-chat": HttpApiAgentConfig(ssl_cert_file=str(tmp_path / "missing.pem"))
+        },
+    )
+    _, resolved = agents.resolve_agent_config()
+    assert resolved["ssl_verify"] is False
+
+
+def test_ssl_verify_defaults_to_enabled(mocker: MockerFixture) -> None:
+    """API verification is on by default, unlike the old hardcoded verify=False."""
+    http = mocker.patch("lightspeed_evaluation.core.api.client.httpx.Client")
+    APIClient(APIConfig(cache_enabled=False))
+    assert http.call_args.kwargs["verify"] is True

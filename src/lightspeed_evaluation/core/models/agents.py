@@ -16,6 +16,8 @@ from pydantic import (
 from lightspeed_evaluation.core.constants import (
     DEFAULT_API_BASE,
     DEFAULT_API_NUM_RETRIES,
+    DEFAULT_API_SSL_CERT_FILE,
+    DEFAULT_API_SSL_VERIFY,
     DEFAULT_API_TIMEOUT,
     DEFAULT_API_VERSION,
     DEFAULT_ENDPOINT_TYPE,
@@ -92,6 +94,14 @@ class HttpApiBaseFields(BaseModel):
         default=DEFAULT_API_BASE,
         description="Base URL for API requests (without version)",
     )
+    ssl_verify: bool = Field(
+        default=DEFAULT_API_SSL_VERIFY,
+        description="Verify SSL certificates for OLS/HTTP-agent HTTPS connections",
+    )
+    ssl_cert_file: Optional[str] = Field(
+        default=DEFAULT_API_SSL_CERT_FILE,
+        description="Path to custom CA certificate file for SSL verification",
+    )
     version: str = Field(
         default=DEFAULT_API_VERSION, description="API version (e.g., v1, v2)"
     )
@@ -149,6 +159,30 @@ class HttpApiBaseFields(BaseModel):
                 "only the streaming endpoint supports OLS tool approval",
                 self.endpoint_type,
             )
+        return self
+
+    @model_validator(mode="after")
+    def validate_ssl_cert_file(self) -> "HttpApiBaseFields":
+        """Validate SSL certificate file exists when this level enables verification.
+
+        Shared defaults (``agents.default.agent_config``) are unknown here, so
+        the check is skipped when ``ssl_verify`` was not explicitly set on this
+        model; the effective value is re-validated when the merged agent
+        configuration is validated by the driver.
+        """
+        if (
+            "ssl_verify" in self.model_fields_set
+            and self.ssl_verify
+            and self.ssl_cert_file is not None
+        ):
+            cert_path = os.path.expandvars(os.path.expanduser(self.ssl_cert_file))
+            if not os.path.isfile(cert_path):
+                raise ValueError(
+                    f"SSL certificate file not found: '{cert_path}'. "
+                    f"Original path: '{self.ssl_cert_file}'. "
+                    "Please provide a valid path to a CA certificate file "
+                    "or set ssl_cert_file to null."
+                )
         return self
 
     @model_validator(mode="before")

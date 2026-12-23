@@ -114,6 +114,12 @@ class TestLLMConfig:
         with pytest.raises(ConfigurationError, match="(?i)not found"):
             LLMConfig(ssl_cert_file="/tmp/nonexistent_cert_12345.crt")
 
+        # Non-existent file is allowed when verification is disabled
+        config = LLMConfig(
+            ssl_verify=False, ssl_cert_file="/tmp/nonexistent_cert_12345.crt"
+        )
+        assert config.ssl_cert_file == "/tmp/nonexistent_cert_12345.crt"
+
         # Directory fails
         with pytest.raises(ConfigurationError):
             LLMConfig(ssl_cert_file=tempfile.gettempdir())

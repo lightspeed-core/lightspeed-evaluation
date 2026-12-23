@@ -139,8 +139,25 @@ class APIClient:
     def _setup_client(self) -> None:
         """Initialize API client with authentication."""
         try:
-            # Enable verify, currently for eval it is set to False
-            verify = False
+            if self.config.ssl_verify:
+                if self.config.ssl_cert_file:
+                    verify: bool | str = os.path.expandvars(
+                        os.path.expanduser(self.config.ssl_cert_file)
+                    )
+                else:
+                    verify = True
+            else:
+                verify = False
+            if (
+                self.config.auto_approve
+                and self.config.endpoint_type == "streaming"
+                and not verify
+            ):
+                logger.warning(
+                    "auto_approve is running with TLS verification disabled; "
+                    "any party able to impersonate the OLS endpoint can "
+                    "trigger tool approvals with this client's credentials"
+                )
             self.client = httpx.Client(
                 base_url=self.config.api_base,
                 verify=verify,
