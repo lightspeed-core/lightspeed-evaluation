@@ -35,7 +35,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 
 dependencies = [
-    "ragas>=0.4.0,<=0.4.3",
+    "ragas==0.4.4",
     "instructor<1.15.0", # 1.15.x has a race condition bug in ModeRegistry.get_handlers(), downgrading until it is resolved upstream
     "deepeval>=4.3.0,<=4.3.6",
     "litellm>=1.102.2,<1.103.0",
