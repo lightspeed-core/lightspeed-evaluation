@@ -237,6 +237,31 @@ For each server in `servers`, you can configure:
 #### 2. Legacy Authentication (Fallback)
 When `mcp_headers.enabled` is `false`, the system falls back to using the `API_KEY` environment variable for all MCP server authentication.
 
+### Refreshable SCA authentication
+
+An agent with `endpoint_type: sca_stream` can use a refresh-token grant to
+generate short-lived bearer tokens. This mode is opt-in: without
+`SSO_REFRESH_TOKEN`, the existing static `API_KEY` behavior is unchanged.
+
+| Environment variable | Default | Description |
+|----------------------|---------|-------------|
+| `SSO_TOKEN_URL` | required | HTTPS OpenID Connect token endpoint. |
+| `SSO_CLIENT_ID` | required | Client ID used in the refresh-token grant. |
+| `SSO_REFRESH_TOKEN` | unset | Enables managed authentication and supplies the refresh token. Store it securely. |
+
+```bash
+export SSO_TOKEN_URL="https://sso.example.com/openid-connect/token"
+export SSO_CLIENT_ID="your-client-id"
+export SSO_REFRESH_TOKEN="your-refresh-token"
+```
+
+The client exchanges the token on first use and refreshes it on the first
+request after 80% of the server-provided `expires_in` lifetime. A positive
+numeric `expires_in` value is required. The same token is used for the SCA chat
+stream and trace lookup. Refresh-token values and access-token values are never
+logged. When SSO returns a replacement refresh token, it is retained for
+subsequent requests; otherwise, the current refresh token is preserved.
+
 ### API Modes
 
 #### With API Enabled (`agents.enabled: true`)

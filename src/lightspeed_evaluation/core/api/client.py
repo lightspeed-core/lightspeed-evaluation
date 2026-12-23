@@ -29,6 +29,7 @@ from lightspeed_evaluation.core.api.streaming_parser import (
     parse_responses_streaming,
     parse_streaming_response,
 )
+from lightspeed_evaluation.core.api.token_manager import TokenManager
 from lightspeed_evaluation.core.constants import (
     SUPPORTED_ENDPOINT_TYPES,
 )
@@ -93,6 +94,15 @@ class APIClient:
         self.config = config
 
         self.client: Optional[httpx.Client] = None
+        self._token_manager = (
+            TokenManager.from_environment(
+                token_url_env="SSO_TOKEN_URL",
+                client_id_env="SSO_CLIENT_ID",
+                refresh_token_env="SSO_REFRESH_TOKEN",
+            )
+            if config.endpoint_type == "sca_stream"
+            else None
+        )
 
         cache = None
         if config.cache_enabled:
@@ -151,7 +161,7 @@ class APIClient:
                 self.client.headers.update(
                     {"MCP-HEADERS": json.dumps(mcp_headers_dict)}
                 )
-            else:
+            elif self._token_manager is None:
                 # Use API_KEY environment variable for authentication (backward compatibility)
                 api_key = os.getenv("API_KEY")
                 if api_key and self.client:
@@ -750,10 +760,11 @@ class APIClient:
             resp = self.client.get(
                 f"/api/{self.config.version}/traces",
                 params=params,
+                headers=self._sca_auth_headers(),
             )
             resp.raise_for_status()
             data = resp.json()
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, ValueError, APIError):
             logger.warning(
                 "Failed to fetch trace observations for conversation %s",
                 conversation_id,
@@ -770,11 +781,12 @@ class APIClient:
         if not self.client:
             raise APIError("HTTP client not initialized")
 
+        headers = {"Accept": "text/event-stream", **self._sca_auth_headers()}
         with self.client.stream(
             "POST",
             f"/api/{self.config.version}/chat/stream",
             json=sca_payload,
-            headers={"Accept": "text/event-stream"},
+            headers=headers,
         ) as response:
             self._handle_response_errors(response)
 
@@ -787,6 +799,12 @@ class APIClient:
             if not text:
                 raise APIError("SCA plain-text response was empty")
             return SCAStreamResult(text=text)
+
+    def _sca_auth_headers(self) -> dict[str, str]:
+        """Return the current SCA bearer header when refresh auth is enabled."""
+        if self._token_manager is None:
+            return {}
+        return {"Authorization": f"Bearer {self._token_manager.get_token()}"}
 
     def _handle_response_errors(self, response: httpx.Response) -> None:
         """Handle HTTP response errors for streaming endpoint."""
