@@ -57,6 +57,8 @@ DEFAULT_LLM_CACHE_SUBDIR = "llm"
 
 # API Constants
 DEFAULT_API_BASE = "http://localhost:8080"
+DEFAULT_API_SSL_VERIFY = True  # OLS / HTTP-agent HTTPS connections
+DEFAULT_API_SSL_CERT_FILE = None  # OLS / HTTP-agent CA bundle
 DEFAULT_API_VERSION = "v1"
 DEFAULT_API_TIMEOUT = 300
 DEFAULT_ENDPOINT_TYPE = "streaming"

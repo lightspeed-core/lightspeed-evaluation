@@ -97,3 +97,39 @@ class TestLLMPoolConfigDescription:
                     "models": {},
                 }
             )
+
+
+class TestLLMPoolConfigSslCertFile:
+    """Tests for pool CA file validation."""
+
+    def test_missing_cert_file_raises_with_model_id(self) -> None:
+        """A missing CA on a pool entry names the model in the error."""
+        with pytest.raises(ValidationError, match="llm_pool model 'judge_2'"):
+            LLMPoolConfig.model_validate(
+                {
+                    "models": {
+                        "judge_1": {"provider": "openai", "model": "gpt-4o-mini"},
+                        "judge_2": {
+                            "provider": "openai",
+                            "model": "gpt-4.1-mini",
+                            "ssl_cert_file": "/nonexistent/ca.pem",
+                        },
+                    }
+                }
+            )
+
+    def test_missing_cert_file_allowed_when_verify_disabled(self) -> None:
+        """An unavailable CA is fine when the model disables verification."""
+        pool = LLMPoolConfig.model_validate(
+            {
+                "models": {
+                    "judge_2": {
+                        "provider": "openai",
+                        "model": "gpt-4.1-mini",
+                        "ssl_verify": False,
+                        "ssl_cert_file": "/nonexistent/ca.pem",
+                    },
+                }
+            }
+        )
+        assert pool.models["judge_2"].ssl_verify is False

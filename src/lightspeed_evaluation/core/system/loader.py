@@ -5,6 +5,7 @@ from typing import Any, Optional
 
 import yaml
 
+from lightspeed_evaluation.core.constants import DEFAULT_SSL_VERIFY
 from lightspeed_evaluation.core.models import (
     APIConfig,
     CoreConfig,
@@ -85,7 +86,9 @@ class ConfigLoader:  # pylint: disable=too-few-public-methods
         """Build the minimal config dict needed by setup_environment_variables.
 
         Extracts SSL-related fields so that ``create_ssl_certifi_bundle``
-        can discover custom certificate paths.
+        can discover custom certificate paths. Only judge-LLM sources are
+        included (top-level llm and llm_pool model entries); HTTP-agent CAs
+        must not become trust anchors for LiteLLM provider connections.
 
         Args:
             system_config: The SystemConfig to extract SSL fields from.
@@ -93,12 +96,29 @@ class ConfigLoader:  # pylint: disable=too-few-public-methods
         Returns:
             A dict suitable for ``setup_environment_variables``.
         """
-        return {
+        config_data = {
             "llm": {
                 "ssl_verify": system_config.llm.ssl_verify,
                 "ssl_cert_file": system_config.llm.ssl_cert_file,
-            },
+            }
         }
+        if system_config.llm_pool is not None:
+            config_data["llm_pool"] = {
+                "models": {
+                    model_id: {
+                        # Mirror resolve_llm_config: unset ssl_verify means the
+                        # typed default, which enables the CA in the bundle
+                        "ssl_verify": (
+                            model.ssl_verify
+                            if model.ssl_verify is not None
+                            else DEFAULT_SSL_VERIFY
+                        ),
+                        "ssl_cert_file": model.ssl_cert_file,
+                    }
+                    for model_id, model in system_config.llm_pool.models.items()
+                }
+            }
+        return config_data
 
     def load_system_config(self, config_path: str) -> SystemConfig:
         """Load system configuration from YAML file."""
@@ -121,8 +141,14 @@ class ConfigLoader:  # pylint: disable=too-few-public-methods
         # Load & validate system config
         self.system_config = self._create_system_config(config_data)
 
-        # Setup environment and logging
-        setup_environment_variables(config_data)
+        # Setup environment and logging; scope certificate collection to the
+        # judge-LLM section so agent CAs stay out of the LiteLLM trust bundle
+        setup_environment_variables(
+            {
+                **self._build_config_data_from_system_config(self.system_config),
+                "environment": config_data.get("environment", {}),
+            }
+        )
         self.logger = setup_logging(self.system_config.logging)
 
         self.logger.debug("System config loaded successfully")

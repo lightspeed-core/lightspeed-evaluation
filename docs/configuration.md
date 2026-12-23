@@ -209,6 +209,8 @@ also documents the legacy `api:` block. See the
 |----------------|---------|-------------|
 | enabled | `"true"` |  Enable/disable API calls |
 | api_base | `"http://localhost:8080"` | Base API URL |
+| ssl_verify | `true` | Verify TLS certificates for OLS/HTTP-agent HTTPS connections |
+| ssl_cert_file | `null` | Path to a custom CA certificate file for verification (e.g. self-signed clusters); only used when `ssl_verify` is `true` |
 | endpoint_type | `"streaming"` | Endpoint type: `streaming`, `query`, `responses`, `infer`, or `sca_stream` |
 | auto_approve | `null` | Automatically approve every OLS tool approval request on `endpoint_type: streaming`; other endpoints ignore configured values with a warning |
 | timeout | `300` | API request timeout in seconds  |
@@ -237,12 +239,22 @@ agents:
     api_base: https://localhost:8443
     endpoint_type: streaming
     auto_approve: true
+    ssl_verify: true
+    ssl_cert_file: /etc/pki/tls/certs/cluster-ca.pem
     extra_request_params:
       mode: troubleshooting
 ```
 
 `auto_approve` is also supported in the legacy `api:` block. It defaults to
 `null` (unset) for HTTP agents and is independent of AgenticRun's approval setting.
+
+**TLS verification:** the client verifies the OLS server certificate by
+default (`ssl_verify: true`). For self-signed cluster certificates, set
+`ssl_cert_file` to the cluster CA bundle path. Setting `ssl_verify: false`
+disables verification entirely (including `ssl_cert_file`) and is allowed for
+trusted test environments but logs a warning when combined with `auto_approve`:
+any party able to impersonate the OLS endpoint can trigger tool approvals with
+this client's credentials.
 
 On `endpoint_type: streaming`, structured `approval_required` events are handled as follows:
 
@@ -754,7 +766,7 @@ them key-by-key or add new variables:
 |---------|---------|
 | `DEEPEVAL_TELEMETRY_OPT_OUT=YES` | DeepEval (deepeval/geval metrics): disable telemetry |
 | `RAGAS_DO_NOT_TRACK=true` | Ragas (ragas metrics): disable usage tracking |
-| `SSL_CERTIFI_BUNDLE` | Generated certificate bundle (from `llm.ssl_cert_file` and `SSL_CERT_FILE`; `ssl_verify: true` must be set explicitly for `ssl_cert_file` to be included) |
+| `SSL_CERTIFI_BUNDLE` | Generated certificate bundle (from `llm.ssl_cert_file`, `llm_pool` model CAs, and `SSL_CERT_FILE`; included when the effective `ssl_verify` is true, which is the default) |
 
 ```yaml
 environment:

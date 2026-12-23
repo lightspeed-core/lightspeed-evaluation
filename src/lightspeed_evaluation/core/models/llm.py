@@ -77,8 +77,8 @@ class LLMConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_ssl_cert_file(self) -> "LLMConfig":
-        """Validate SSL certificate file exists if provided."""
-        if self.ssl_cert_file is not None:
+        """Validate SSL certificate file exists if verification is enabled."""
+        if self.ssl_verify and self.ssl_cert_file is not None:
             cert_path = self.ssl_cert_file
 
             # Expand environment variables and user paths
@@ -378,6 +378,22 @@ class LLMPoolConfig(BaseModel):
         default_factory=dict,
         description="Model configurations. Key is unique model ID for referencing.",
     )
+
+    @model_validator(mode="after")
+    def validate_ssl_cert_files(self) -> "LLMPoolConfig":
+        """Check pool CA files up front so the bundle builder never sees a raw read error."""
+        for model_id, model in self.models.items():
+            if model.ssl_verify is False or model.ssl_cert_file is None:
+                continue
+            cert_path = os.path.expandvars(os.path.expanduser(model.ssl_cert_file))
+            if not os.path.isfile(cert_path):
+                raise ValueError(
+                    f"llm_pool model '{model_id}': SSL certificate file not "
+                    f"found: '{cert_path}'. Original path: '{model.ssl_cert_file}'. "
+                    "Provide a valid path to a CA certificate file or set "
+                    "ssl_verify to false for this model."
+                )
+        return self
 
     def get_model_ids(self) -> list[str]:
         """Get all available model IDs."""

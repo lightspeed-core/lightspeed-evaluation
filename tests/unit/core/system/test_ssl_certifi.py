@@ -211,3 +211,35 @@ class TestCreateSslCertifiBundle:
         create_ssl_certifi_bundle(config)
 
         assert mock_atexit.called
+
+
+class TestSslCertPathExpansion:
+    """Tests for env/user path expansion in certificate collection."""
+
+    def test_expands_env_vars_and_user_home(
+        self, mocker: MockerFixture, tmp_path: Path
+    ) -> None:
+        """Paths with env vars or ~ are expanded before being returned."""
+        cert = tmp_path / "ca.pem"
+        cert.write_text("cert")
+        mocker.patch.dict(
+            "os.environ", {"CA_DIR": str(tmp_path), "HOME": str(tmp_path)}
+        )
+        config = {
+            "ssl_verify": True,
+            "ssl_cert_file": "$CA_DIR/ca.pem",
+        }
+
+        assert get_ssl_cert_files_paths_from_system_yaml(config) == [str(cert)]
+
+        config["ssl_cert_file"] = "~/ca.pem"
+        assert get_ssl_cert_files_paths_from_system_yaml(config) == [str(cert)]
+
+    def test_plain_paths_are_unchanged(self) -> None:
+        """Absolute paths without expansions pass through untouched."""
+        config = {
+            "ssl_verify": True,
+            "ssl_cert_file": "/etc/pki/ca.pem",
+        }
+
+        assert get_ssl_cert_files_paths_from_system_yaml(config) == ["/etc/pki/ca.pem"]

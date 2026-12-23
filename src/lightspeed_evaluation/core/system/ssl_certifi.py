@@ -17,6 +17,9 @@ def get_ssl_cert_files_paths_from_system_yaml(config_data: dict[str, Any]) -> li
     if config_data.get("ssl_verify"):
         ssl_cert = config_data.get("ssl_cert_file")
         if ssl_cert is not None:
+            # Expand like the config models do, so paths with env vars or ~
+            # validate and read identically
+            ssl_cert = os.path.expandvars(os.path.expanduser(ssl_cert))
             custom_cert_paths.append(ssl_cert)
 
     # Recurse into nested dicts

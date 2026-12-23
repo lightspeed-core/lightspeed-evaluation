@@ -697,3 +697,188 @@ api:
             assert config.api.api_base == "http://legacy:8080"
         finally:
             Path(temp_path).unlink()
+
+
+class TestLoadSystemConfigSslScoping:
+    """Tests that env setup receives llm-scoped SSL data, not raw agent config."""
+
+    def test_load_system_config_excludes_agent_certs_from_env_setup(
+        self, mocker: MockerFixture, tmp_path: Path
+    ) -> None:
+        """Agent ssl_cert_file must not reach the LiteLLM trust bundle."""
+        mock_setup_env = mocker.patch(
+            "lightspeed_evaluation.core.system.loader.setup_environment_variables"
+        )
+        ca_file = tmp_path / "agent-ca.pem"
+        ca_file.write_text("cert")
+        yaml_content = """
+llm:
+  provider: openai
+  model: gpt-4o-mini
+
+agents:
+  enabled: true
+  ols-chat:
+    type: http_api
+    ssl_verify: true
+    ssl_cert_file: __CA_FILE__
+
+metrics_metadata:
+  turn_level:
+    ragas:faithfulness:
+      threshold: 0.7
+      default: true
+      description: "Test metric"
+  conversation_level: {}
+
+environment:
+  CUSTOM_ENV: value
+"""
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+            f.write(yaml_content.replace("__CA_FILE__", str(ca_file)))
+            temp_path = f.name
+
+        try:
+            loader = ConfigLoader()
+            loader.load_system_config(temp_path)
+
+            config_data = mock_setup_env.call_args[0][0]
+            assert config_data["llm"]["ssl_verify"] is True
+            assert config_data["environment"] == {"CUSTOM_ENV": "value"}
+            assert "agents" not in config_data
+        finally:
+            Path(temp_path).unlink()
+
+    def test_load_system_config_passes_llm_certs_to_env_setup(
+        self, mocker: MockerFixture, tmp_path: Path
+    ) -> None:
+        """The judge-LLM CA still reaches the bundle, unlike agent CAs."""
+        mock_setup_env = mocker.patch(
+            "lightspeed_evaluation.core.system.loader.setup_environment_variables"
+        )
+        ca_file = tmp_path / "llm-ca.pem"
+        ca_file.write_text("cert")
+        yaml_content = """
+llm:
+  provider: openai
+  model: gpt-4o-mini
+  ssl_verify: true
+  ssl_cert_file: __CA_FILE__
+
+metrics_metadata:
+  turn_level:
+    ragas:faithfulness:
+      threshold: 0.7
+      default: true
+      description: "Test metric"
+  conversation_level: {}
+"""
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+            f.write(yaml_content.replace("__CA_FILE__", str(ca_file)))
+            temp_path = f.name
+
+        try:
+            loader = ConfigLoader()
+            loader.load_system_config(temp_path)
+
+            config_data = mock_setup_env.call_args[0][0]
+            assert config_data["llm"]["ssl_cert_file"] == str(ca_file)
+        finally:
+            Path(temp_path).unlink()
+
+    def test_load_system_config_includes_llm_pool_certs_in_env_setup(
+        self, mocker: MockerFixture, tmp_path: Path
+    ) -> None:
+        """A CA configured on a judge pool entry still reaches the bundle."""
+        mock_setup_env = mocker.patch(
+            "lightspeed_evaluation.core.system.loader.setup_environment_variables"
+        )
+        ca_file = tmp_path / "pool-ca.pem"
+        ca_file.write_text("cert")
+        yaml_content = """
+llm:
+  provider: openai
+  model: gpt-4o-mini
+
+llm_pool:
+  models:
+    internal-judge:
+      provider: watsonx
+      model: granite
+      ssl_verify: true
+      ssl_cert_file: __CA_FILE__
+
+metrics_metadata:
+  turn_level:
+    ragas:faithfulness:
+      threshold: 0.7
+      default: true
+      description: "Test metric"
+  conversation_level: {}
+"""
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+            f.write(yaml_content.replace("__CA_FILE__", str(ca_file)))
+            temp_path = f.name
+
+        try:
+            loader = ConfigLoader()
+            loader.load_system_config(temp_path)
+
+            config_data = mock_setup_env.call_args[0][0]
+            models = config_data["llm_pool"]["models"]
+            assert models["internal-judge"]["ssl_cert_file"] == str(ca_file)
+            assert "agents" not in config_data
+        finally:
+            Path(temp_path).unlink()
+
+    def test_llm_pool_cert_collected_with_omitted_ssl_verify(
+        self, mocker: MockerFixture, tmp_path: Path
+    ) -> None:
+        """A pool CA without explicit ssl_verify still reaches the bundle.
+
+        resolve_llm_config defaults ssl_verify to the typed default, so the
+        collector must apply the same default or the CA is silently skipped.
+        """
+        mock_setup_env = mocker.patch(
+            "lightspeed_evaluation.core.system.loader.setup_environment_variables"
+        )
+        ca_file = tmp_path / "pool-ca.pem"
+        ca_file.write_text("cert")
+        yaml_content = """
+llm:
+  provider: openai
+  model: gpt-4o-mini
+
+llm_pool:
+  models:
+    internal-judge:
+      provider: watsonx
+      model: granite
+      ssl_cert_file: __CA_FILE__
+
+metrics_metadata:
+  turn_level:
+    ragas:faithfulness:
+      threshold: 0.7
+      default: true
+      description: "Test metric"
+  conversation_level: {}
+"""
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+            f.write(yaml_content.replace("__CA_FILE__", str(ca_file)))
+            temp_path = f.name
+
+        try:
+            loader = ConfigLoader()
+            loader.load_system_config(temp_path)
+
+            config_data = mock_setup_env.call_args[0][0]
+            models = config_data["llm_pool"]["models"]
+            assert models["internal-judge"]["ssl_verify"] is True
+            assert models["internal-judge"]["ssl_cert_file"] == str(ca_file)
+        finally:
+            Path(temp_path).unlink()
