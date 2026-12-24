@@ -22,8 +22,10 @@ from tenacity import (
 from lightspeed_evaluation.core.api.sca_parser import (
     SCAStreamResult,
     enrich_from_trace,
-    extract_citation_contexts,
+    fetch_trace_observations_until_ready,
+    has_missing_sca_evidence,
     read_sca_stream,
+    resolve_sca_contexts,
 )
 from lightspeed_evaluation.core.api.streaming_parser import (
     parse_responses_streaming,
@@ -283,7 +285,7 @@ class APIClient:
             else:
                 response = self._standard_query_with_retry(api_request)
 
-            if self.config.cache_enabled:
+            if self.config.cache_enabled and not has_missing_sca_evidence(response):
                 self._add_response_to_cache(api_request, response)
 
             return response
@@ -770,16 +772,20 @@ class APIClient:
                     "Multi-turn follow-up is not possible for this response."
                 )
             # Enrich tool calls with search_knowledge_base args from trace API
-            observations = self._fetch_trace_observations(
-                stream_result.trace_id, conversation_id
+            observations = fetch_trace_observations_until_ready(
+                self._fetch_trace_observations,
+                stream_result,
+                conversation_id,
+                follow_up_turn=bool(api_request.conversation_id),
             )
             enrich_from_trace(stream_result, observations)
-            contexts = extract_citation_contexts(stream_result.chat_widgets)
+            contexts = resolve_sca_contexts(stream_result, conversation_id)
             return APIResponse(
                 response=stream_result.text.strip(),
                 conversation_id=conversation_id,
                 tool_calls=stream_result.tool_calls,
                 contexts=contexts,
+                contexts_authoritative=True,
                 input_tokens=0,
                 output_tokens=0,
             )
@@ -810,11 +816,12 @@ class APIClient:
         self,
         trace_id: str | None,
         conversation_id: str,
-    ) -> list[dict[str, Any]]:
+    ) -> list[dict[str, Any]] | None:
         """GET tool observations from the SCA trace API.
 
         Returns:
-            List of observation dicts, or empty list on failure.
+            List of observation dicts (empty if none are available yet), or None
+            if the request failed.
         """
         if not self.client:
             return []
@@ -843,7 +850,7 @@ class APIClient:
                 conversation_id,
                 exc_info=True,
             )
-            return []
+            return None
 
         if isinstance(data, list):
             return data
@@ -959,6 +966,8 @@ class APIClient:
         cache_key = hashlib.sha256(str_request.encode()).hexdigest()
         if self.config.auto_approve and self.config.endpoint_type == "streaming":
             return "ols-auto-approve:true:" + cache_key
+        if self.config.endpoint_type == "sca_stream":  # article-text contexts format
+            return "sca-article-contexts:" + cache_key
         return cache_key
 
     def _add_response_to_cache(

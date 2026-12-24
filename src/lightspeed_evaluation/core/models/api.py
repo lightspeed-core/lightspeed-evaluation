@@ -94,6 +94,14 @@ class APIResponse(StreamingMetricsMixin):
         default_factory=list, description="Tool call sequences"
     )
     contexts: list[str] = Field(default_factory=list, description="Context from API")
+    contexts_authoritative: bool = Field(
+        default=False,
+        description=(
+            "When True, contexts fully reflect what the agent retrieved: an empty "
+            "list means no retrieved contexts, so contexts from the evaluation "
+            "data are cleared instead of kept"
+        ),
+    )
     input_tokens: int = Field(default=0, ge=0, description="Input tokens used")
     output_tokens: int = Field(default=0, ge=0, description="Output tokens used")
 
