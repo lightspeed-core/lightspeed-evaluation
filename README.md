@@ -722,6 +722,22 @@ export AZURE_API_BASE="https://your-resource.openai.azure.com/"
 export API_KEY="your-api-endpoint-key"
 ```
 
+For `sca_stream` agents, refresh-token authentication can replace the static
+`API_KEY`. Setting `SSO_REFRESH_TOKEN` enables it; access tokens are
+regenerated after 80% of the server-provided `expires_in` lifetime. A positive
+numeric `expires_in` value is required. Existing `API_KEY` authentication
+remains unchanged when the refresh-token variable is absent.
+
+```bash
+export SSO_TOKEN_URL="https://sso.example.com/openid-connect/token"
+export SSO_CLIENT_ID="your-client-id"
+export SSO_REFRESH_TOKEN="your-refresh-token"
+```
+
+Keep the refresh token in the environment or a secret manager; do not place it
+in evaluation YAML or logs. If SSO rotates the refresh token, the replacement
+is used for subsequent refreshes.
+
 #### For Agentic Workflow Evaluation (When using `openshift_agentic_run` agent type)
 ```bash
 # Kubernetes cluster access
