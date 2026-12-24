@@ -254,7 +254,7 @@ class TestAPIDataAmender:
         """A response cached before the flag existed keeps current behavior."""
         cached = APIResponse(response="Answer", conversation_id="conv_cached")
         # Unpickled cache entries from older versions lack the attribute.
-        del cached.__dict__["contexts_authoritative"]
+        vars(cached).pop("contexts_authoritative")
         mock_client = mocker.Mock()
         mock_client.query.return_value = cached
         turn = TurnData(turn_id="1", query="Q", contexts=["Dataset context"])

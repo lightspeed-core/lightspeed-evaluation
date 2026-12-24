@@ -8,8 +8,10 @@ from lightspeed_evaluation.core.api.sca_parser import (
     SCAStreamResult,
     extract_kb_article_contexts,
     has_kb_search,
+    has_missing_sca_evidence,
     resolve_sca_contexts,
 )
+from lightspeed_evaluation.core.models import APIResponse
 
 ARTICLE_1 = (
     "1. [How to configure CUPS](https://access.redhat.com/kb/388373)\n"
@@ -200,3 +202,46 @@ def test_has_kb_search() -> None:
     assert has_kb_search([[{"tool_name": "x"}], [_kb_call()]])
     assert not has_kb_search([[{"tool_name": "x"}]])
     assert not has_kb_search([])
+
+
+class TestHasMissingScaEvidence:
+    """Tests for has_missing_sca_evidence (cache eligibility)."""
+
+    @staticmethod
+    def _response(tool_calls: list[list[dict[str, Any]]], **kwargs: Any) -> APIResponse:
+        """Build an API response with the given tool calls."""
+        return APIResponse(
+            response="answer", conversation_id="conv-1", tool_calls=tool_calls, **kwargs
+        )
+
+    def test_search_without_result_is_missing(self) -> None:
+        """A search the trace API returned nothing for is missing evidence."""
+        response = self._response([[_kb_call()]], contexts_authoritative=True)
+
+        assert has_missing_sca_evidence(response)
+
+    def test_partial_results_are_missing(self) -> None:
+        """One resolved and one unresolved search is still missing evidence."""
+        response = self._response(
+            [[_kb_call(SEARCH_OUTPUT)], [_kb_call()]], contexts_authoritative=True
+        )
+
+        assert has_missing_sca_evidence(response)
+
+    def test_resolved_searches_are_complete(self) -> None:
+        """Every search with a result (or no search) is complete."""
+        resolved = self._response(
+            [[_kb_call(SEARCH_OUTPUT)]], contexts_authoritative=True
+        )
+        no_search = self._response(
+            [[{"tool_name": "get_case_details"}]], contexts_authoritative=True
+        )
+
+        assert not has_missing_sca_evidence(resolved)
+        assert not has_missing_sca_evidence(no_search)
+
+    def test_non_sca_responses_are_never_missing(self) -> None:
+        """Responses from other endpoints (not authoritative) are unaffected."""
+        response = self._response([[_kb_call()]])
+
+        assert not has_missing_sca_evidence(response)

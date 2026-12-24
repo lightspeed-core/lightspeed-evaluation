@@ -3,17 +3,25 @@
 import json
 import logging
 import re
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Optional
 
 import httpx
 
+from lightspeed_evaluation.core.models import APIResponse
 from lightspeed_evaluation.core.system.exceptions import APIError
 
 logger = logging.getLogger(__name__)
 
 KB_SEARCH_TOOL = "search_knowledge_base"
+
+# SCA ingests trace observations asynchronously, so they may not be queryable the
+# moment the stream ends. Delays (seconds) between re-fetches when a search ran but
+# the trace API returned nothing yet. About 30s in total: ~7s was not enough under
+# concurrent load (12% of turns lost contexts).
+SCA_TRACE_RETRY_DELAYS: tuple[float, ...] = (1.0, 2.0, 4.0, 8.0, 15.0)
 
 # search_knowledge_base output text looks like:
 #   "Found 3 relevant article(s):\n\n"
@@ -177,6 +185,75 @@ def has_kb_search(tool_calls: list[list[dict[str, Any]]]) -> bool:
         for seq in tool_calls
         for tc in seq
     )
+
+
+def has_missing_sca_evidence(response: APIResponse) -> bool:
+    """Return True if an SCA response lacks trace results for a search.
+
+    A search_knowledge_base call without a result means the trace API had not
+    returned that search's articles, so the response's contexts are incomplete.
+    Such responses should not be cached: a later run can retrieve the evidence.
+    Responses from other endpoints (not contexts-authoritative) return False.
+    """
+    return response.contexts_authoritative and any(
+        isinstance(tc, dict)
+        and tc.get("tool_name") == KB_SEARCH_TOOL
+        and tc.get("result") is None
+        for seq in response.tool_calls
+        for tc in seq
+    )
+
+
+def fetch_trace_observations_until_ready(
+    fetch: Callable[[Optional[str], str], Optional[list[dict[str, Any]]]],
+    stream_result: SCAStreamResult,
+    conversation_id: str,
+    follow_up_turn: bool,
+) -> list[dict[str, Any]]:
+    """Fetch an SCA turn's trace observations, re-fetching until they are ingested.
+
+    Re-fetches (per ``SCA_TRACE_RETRY_DELAYS``) only while a search ran and the
+    trace API returned no observations yet. A failed request is not retried.
+    Without a trace_id the trace API is queried by session, which for a
+    follow-up turn would include earlier turns' searches, so those observations
+    are not used.
+
+    Args:
+        fetch: Performs one trace API request, called with the turn's trace_id
+            and conversation ID. Returns the observations, an empty list when
+            none are available yet, or None when the request failed.
+        stream_result: Parsed SCA stream for the turn.
+        conversation_id: Conversation ID (trace session fallback and logging).
+        follow_up_turn: True if the turn continues an existing conversation.
+
+    Returns:
+        The turn's observations, or an empty list if none are available.
+    """
+    if follow_up_turn and not stream_result.trace_id:
+        logger.warning(
+            "No trace_id for follow-up turn of conversation %s; session-level "
+            "trace observations would include earlier turns, so none are used",
+            conversation_id,
+        )
+        return []
+
+    observations = fetch(stream_result.trace_id, conversation_id)
+    for attempt, delay in enumerate(SCA_TRACE_RETRY_DELAYS, start=1):
+        if observations is None or observations:
+            break
+        if not has_kb_search(stream_result.tool_calls):
+            break
+        logger.info(
+            "Trace observations not available yet for conversation %s; "
+            "re-fetching in %.1fs (attempt %d/%d)",
+            conversation_id,
+            delay,
+            attempt,
+            len(SCA_TRACE_RETRY_DELAYS),
+        )
+        time.sleep(delay)
+        observations = fetch(stream_result.trace_id, conversation_id)
+    return observations or []
 
 
 def _kb_result_texts(result: Any) -> list[str]:
