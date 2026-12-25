@@ -305,6 +305,8 @@ uv run lightspeed-eval --system-config <AGENTS_CONFIG.yaml> --eval-data <AGENTIC
   - Response Evaluation
     - [`faithfulness`](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/faithfulness/)
     - [`response_relevancy`](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/answer_relevance/)
+    - [`factual_correctness`](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/factual_correctness/) - Claim-level overlap with `expected_response`; set `mode` (`precision`/`recall`/`f1`), `atomicity`, `coverage` in metadata
+    - `quoted_spans_alignment` - Fraction of quoted spans in the response found verbatim in `contexts` (no LLM; 1.0 when the response has no quotes)
   - Context Evaluation
     - [`context_recall`](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/context_recall/)
     - [`context_relevance`](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/nvidia_metrics/#context-relevance)
@@ -312,6 +314,11 @@ uv run lightspeed-eval --system-config <AGENTS_CONFIG.yaml> --eval-data <AGENTIC
     - [`context_precision`](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/context_precision/#context-precision-with-reference) (context precision with reference)
     - `context_precision_without_reference` — **Deprecated**, use `context_utilization`
     - `context_precision_with_reference` — **Deprecated**, use `context_precision`
+- **DeepEval** -- [docs](https://deepeval.com/docs/metrics-introduction) on DeepEval website
+  - [`deepeval:answer_relevancy`](https://deepeval.com/docs/metrics-answer-relevancy)
+  - [`deepeval:faithfulness`](https://deepeval.com/docs/metrics-faithfulness) - Requires `contexts`; optional `penalize_ambiguous_claims`, `truths_extraction_limit` in metadata
+  - `deepeval:faithfulness_penalize_ambiguous` - Same as `deepeval:faithfulness` with `penalize_ambiguous_claims: true` by default, so both variants can run on one turn
+  - [`deepeval:prompt_alignment`](https://deepeval.com/docs/metrics-prompt-alignment) - Requires a `prompt_instructions` list in metadata (system or `turn_metrics_metadata`)
 - **Custom**
   - Response Evaluation
     - [`answer_correctness`](src/lightspeed_evaluation/core/metrics/custom/custom.py)

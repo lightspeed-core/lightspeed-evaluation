@@ -15,7 +15,9 @@ from ragas.metrics.collections import (
     ContextRecall,
     ContextRelevance,
     ContextUtilization,
+    FactualCorrectness,
     Faithfulness,
+    QuotedSpansAlignment,
 )
 
 from lightspeed_evaluation.core.embedding.manager import (
@@ -26,6 +28,7 @@ from lightspeed_evaluation.core.embedding.ragas import RagasEmbeddingManager
 from lightspeed_evaluation.core.llm.litellm_patch import litellm_state_lock
 from lightspeed_evaluation.core.llm.manager import LLMManager
 from lightspeed_evaluation.core.llm.ragas import RagasLLMManager
+from lightspeed_evaluation.core.metrics.manager import MetricLevel, MetricManager
 from lightspeed_evaluation.core.models import EvaluationScope, TurnData
 from lightspeed_evaluation.core.system.exceptions import EvaluationError
 
@@ -53,14 +56,23 @@ class RagasMetrics:  # pylint: disable=too-few-public-methods
     We use the synchronous score() method since litellm.completion is synchronous.
     """
 
-    def __init__(self, llm_manager: LLMManager, embedding_manager: EmbeddingManager):
+    def __init__(
+        self,
+        llm_manager: LLMManager,
+        embedding_manager: EmbeddingManager,
+        metric_manager: Optional[MetricManager] = None,
+    ):
         """Initialize with LLM Manager.
 
         Args:
             llm_manager: Pre-configured LLMManager with validated parameters
             embedding_manager: EmbeddingManager; validation is deferred until
                 a metric requiring embeddings is evaluated.
+            metric_manager: Optional MetricManager used to read per-metric
+                options (e.g. factual_correctness ``mode``). When omitted,
+                metrics fall back to their library defaults.
         """
+        self.metric_manager = metric_manager
         # litellm.cache is process-global; serialize setup with the shared lock
         # so that concurrent pipelines don't race.
         llm_cache_enabled = llm_manager.get_config().cache_enabled
@@ -93,6 +105,8 @@ class RagasMetrics:  # pylint: disable=too-few-public-methods
             # Response evaluation metrics
             "faithfulness": self._evaluate_faithfulness,
             "response_relevancy": self._evaluate_response_relevancy,
+            "factual_correctness": self._evaluate_factual_correctness,
+            "quoted_spans_alignment": self._evaluate_quoted_spans_alignment,
             # Context/Retrieval evaluation metrics
             "context_recall": self._evaluate_context_recall,
             "context_relevance": self._evaluate_context_relevance,
@@ -236,6 +250,89 @@ class RagasMetrics:  # pylint: disable=too-few-public-methods
 
         score = _clamp_score(float(result.value))
         return score, f"Ragas faithfulness: {score:.2f}"
+
+    def _get_metric_options(
+        self, metric_identifier: str, conv_data: Any, turn_data: Optional[TurnData]
+    ) -> dict[str, Any]:
+        """Return merged metric metadata (system defaults + turn overrides)."""
+        if self.metric_manager is None:
+            return {}
+        return (
+            self.metric_manager.get_metric_metadata(
+                metric_identifier=metric_identifier,
+                level=MetricLevel.TURN,
+                conv_data=conv_data,
+                turn_data=turn_data,
+            )
+            or {}
+        )
+
+    def _evaluate_factual_correctness(
+        self,
+        conv_data: Any,
+        _turn_idx: Optional[int],
+        turn_data: Optional[TurnData],
+        is_conversation: bool,
+    ) -> tuple[Optional[float], str]:
+        """Evaluate factual correctness of the response against expected_response.
+
+        Options read from metric metadata: ``mode`` (precision/recall/f1),
+        ``atomicity`` (low/high) and ``coverage`` (low/high).
+        """
+        if is_conversation:
+            return None, "Factual correctness is a turn-level metric"
+
+        if turn_data is None:
+            return None, "TurnData is required for factual correctness"
+
+        options = self._get_metric_options(
+            "ragas:factual_correctness", conv_data, turn_data
+        )
+        mode = options.get("mode", "f1")
+        metric = FactualCorrectness(
+            llm=self.llm_manager.get_llm(),
+            mode=mode,
+            atomicity=options.get("atomicity", "low"),
+            coverage=options.get("coverage", "low"),
+        )
+
+        _, response, _ = self._extract_turn_data(turn_data)
+        result = metric.score(
+            response=response,
+            reference=turn_data.expected_response or "",
+        )
+
+        score = _clamp_score(float(result.value))
+        return score, f"Ragas factual correctness ({mode}): {score:.2f}"
+
+    def _evaluate_quoted_spans_alignment(
+        self,
+        conv_data: Any,
+        _turn_idx: Optional[int],
+        turn_data: Optional[TurnData],
+        is_conversation: bool,
+    ) -> tuple[Optional[float], str]:
+        """Evaluate whether quoted spans in the response appear in the contexts.
+
+        Non-LLM metric. Options read from metric metadata: ``casefold`` and
+        ``min_span_words``.
+        """
+        if is_conversation:
+            return None, "Quoted spans alignment is a turn-level metric"
+
+        options = self._get_metric_options(
+            "ragas:quoted_spans_alignment", conv_data, turn_data
+        )
+        metric = QuotedSpansAlignment(
+            casefold=options.get("casefold", True),
+            min_span_words=options.get("min_span_words", 3),
+        )
+
+        _, response, contexts = self._extract_turn_data(turn_data)
+        result = metric.score(response=response, retrieved_contexts=contexts)
+
+        score = _clamp_score(float(result.value))
+        return score, f"Ragas quoted spans alignment: {score:.2f}"
 
     def _evaluate_context_utilization(
         self,
