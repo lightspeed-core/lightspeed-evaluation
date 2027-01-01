@@ -113,6 +113,31 @@ class TestCheckMetricRequiredData:
         assert ok is True
         assert msg == ""
 
+    @pytest.mark.parametrize(
+        ("metric", "missing_field"),
+        [
+            ("ragas:factual_correctness", "expected_response"),
+            ("ragas:quoted_spans_alignment", "contexts"),
+            ("deepeval:faithfulness", "contexts"),
+            ("deepeval:faithfulness_penalize_ambiguous", "contexts"),
+        ],
+    )
+    def test_new_metrics_require_fields(self, metric: str, missing_field: str) -> None:
+        """New ragas/deepeval turn metrics report their missing required field."""
+        turn = TurnData(turn_id="1", query="Q", response="R")
+        ok, msg = check_metric_required_data(turn, metric)
+        assert ok is False
+        assert missing_field in msg
+
+    @pytest.mark.parametrize(
+        "metric", ["deepeval:answer_relevancy", "deepeval:prompt_alignment"]
+    )
+    def test_response_only_metrics_pass_with_response(self, metric: str) -> None:
+        """Response-only metrics pass when a response is present."""
+        turn = TurnData(turn_id="1", query="Q", response="R")
+        ok, _ = check_metric_required_data(turn, metric)
+        assert ok is True
+
 
 class TestDataValidator:
     """Unit tests for DataValidator."""

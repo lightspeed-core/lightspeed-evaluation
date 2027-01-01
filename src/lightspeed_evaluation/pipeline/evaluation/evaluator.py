@@ -116,7 +116,11 @@ class MetricsEvaluator:
         # Initialize default metric handlers (used for primary judge or non-panel metrics)
         self.handlers = {
             "nlp": NLPMetrics(),
-            "ragas": RagasMetrics(self.llm_manager, self.embedding_manager),
+            "ragas": RagasMetrics(
+                self.llm_manager,
+                self.embedding_manager,
+                metric_manager=metric_manager,
+            ),
             "deepeval": DeepEvalMetrics(
                 self.llm_manager, metric_manager=metric_manager
             ),
@@ -141,7 +145,11 @@ class MetricsEvaluator:
         Used by JudgeOrchestrator to create handlers for panel judges.
         """
         if framework == "ragas":
-            return RagasMetrics(judge_manager, self.embedding_manager)
+            return RagasMetrics(
+                judge_manager,
+                self.embedding_manager,
+                metric_manager=self.metric_manager,
+            )
         if framework in ("deepeval", "geval"):
             return DeepEvalMetrics(judge_manager, metric_manager=self.metric_manager)
         if framework == "custom":
