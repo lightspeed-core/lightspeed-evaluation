@@ -177,6 +177,7 @@ def setup_litellm_ssl(llm_params: dict[str, Any]) -> None:
 
     with litellm_state_lock:
         if ssl_verify:
-            litellm.ssl_verify = os.environ.get("SSL_CERTIFI_BUNDLE", True)
+            cert_bundle = os.environ.get("SSL_CERTIFI_BUNDLE")
+            litellm.ssl_verify = cert_bundle if cert_bundle is not None else True
         else:
             litellm.ssl_verify = False

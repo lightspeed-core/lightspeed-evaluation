@@ -46,17 +46,26 @@ logger = logging.getLogger(__name__)
 
 _HAS_MLFLOW = importlib.util.find_spec("mlflow") is not None
 
-_MLFLOW_ERRORS: tuple[type[Exception], ...] = (
-    RuntimeError,
-    ValueError,
-    OSError,
-    ConnectionError,
-)
-try:
-    _mlflow_exc = importlib.import_module("mlflow.exceptions")
-    _MLFLOW_ERRORS = (*_MLFLOW_ERRORS, _mlflow_exc.MlflowException)
-except (ImportError, ModuleNotFoundError):
-    pass
+
+def _build_mlflow_errors() -> tuple[type[Exception], ...]:
+    """Return exception types to catch for MLflow calls.
+
+    Includes ``MlflowException`` when MLflow is installed.
+    """
+    base: tuple[type[Exception], ...] = (
+        RuntimeError,
+        ValueError,
+        OSError,
+        ConnectionError,
+    )
+    try:
+        mlflow_exc = importlib.import_module("mlflow.exceptions")
+    except (ImportError, ModuleNotFoundError):
+        return base
+    return (*base, mlflow_exc.MlflowException)
+
+
+_MLFLOW_ERRORS = _build_mlflow_errors()
 
 
 @dataclass
